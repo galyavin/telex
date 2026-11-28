@@ -206,6 +206,9 @@ PI_SESSION_ID=P-1 CLAUDE_CODE_SESSION_ID=S-OUTER "$C" read pia >/dev/null
 check "a Pi worker inside a Claude session links as itself" "$(rows 'select(.subject=="join" and .from=="pia") | .body')" "pi:P-1"
 a="$("$C" _bell pi:P-1)"; "$C" send bob pia hi x >/dev/null; b="$("$C" _bell pi:P-1)"; "$C" read pia >/dev/null; c="$("$C" _bell pi:P-1)"
 check "_bell rings only while mail waits" "$([ -z "$a" ] && echo quiet)/$(echo "$b" | grep -c 'read pia$')/$([ -z "$c" ] && echo quiet)" "quiet/1/quiet"
+ub() { "$C" send bob pia "$1" x >/dev/null; "$C" _bell pi:P-1 | cut -d. -f1; }
+check "_bell says Urgent while a waiting subject starts with URGENT:" "$(ub 'not URGENT: x')/$(ub 'URGENT: stop')/$(ub later)" "New telex/Urgent telex/Urgent telex"
+"$C" read pia >/dev/null
 PI_SESSION_ID=P-2 "$C" send old1 bob x y >/dev/null; PI_SESSION_ID=P-2 "$C" read new1 >/dev/null; "$C" send bob old1 hi x >/dev/null
 check "a session that took a second name still rings for the first" "$("$C" _bell pi:P-2 | grep -c 'read old1$')" "1"
 "$C" read old1 >/dev/null; "$C" read bob >/dev/null

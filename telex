@@ -259,7 +259,7 @@ case "$cmd" in
       cs="$(due "claude:$1")"; [ -n "$cs" ] || exit 0
       "$2" -p --resume "$1" "$(notice "$cs")" </dev/null >/dev/null 2>&1 || exit 0
     done ;;
-  _bell)                              # for the Pi extension: the notice, if one of this session's names has unread mail
-    cs="$(due "$1")"; [ -n "$cs" ] && notice "$cs"; exit 0 ;;
+  _bell)                              # for the Pi extension: the notice, if one of this session's names has unread mail; "Urgent" lets it steer a busy session
+    cs="$(due "$1")"; [ -n "$cs" ] || exit 0; unread "$cs" | jq -e 'select(.subject | startswith("URGENT:"))' >/dev/null 2>&1 && echo "Urgent telex. Run: $CMD read $cs" || notice "$cs"; exit 0 ;;
   *) usage ;;
 esac
