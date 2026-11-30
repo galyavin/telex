@@ -82,6 +82,10 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 - `~/.telex/telex` is a copy: after editing, run `./telex install` again. `TELEX_DIR` points telex and the Pi extension at another room folder. Commands starting with `_` are internal.
 - Bug-fix pull requests are welcome; please open an issue before proposing a feature.
 
+## Author
+
+Rustem Galyavin · [galyavin.com](https://galyavin.com)
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
