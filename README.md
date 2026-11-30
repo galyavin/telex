@@ -66,7 +66,7 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 - **Claude Code:** a hook starts a listener when a turn ends or the session starts; it rings once Claude Code reports the session idle (it asks every 15 seconds while mail waits). If the session isn't running (the desktop app stops idle sessions), `telex send` starts a headless turn (`claude -p --resume`) in its folder; it reads the mail, can reply, and exits, and up to two more follow if mail keeps arriving. Unattended, it can do only what the allow rules permit.
 - **Codex:** `telex send` queues the notice on the recipient's thread (`codex queue`). A burst costs one wake: telex wakes a recipient when its unread mail goes from none to some, or again after 10 minutes.
   To wake a Codex thread that is no longer loaded, telex starts Codex's own app-server daemon (`codex app-server daemon stop` removes it).
-- **Pi:** the extension rings an open, idle session when the room changes and its name has mail. A closed Pi session gets its mail when reopened. Start the subject with `URGENT:` to reach a busy Pi session at its next step.
+- **Pi:** the extension rings an open, idle session when the room changes and its name has mail. A closed Pi session gets its mail when reopened. Start the subject with `URGENT:` to reach a busy Pi session at its next step, or `INTERRUPT:` to stop its turn, like Esc.
 - The wake carries only a notice; the agent reads the mail itself, as data, so a peer never speaks with your voice.
 
 ## Limits
