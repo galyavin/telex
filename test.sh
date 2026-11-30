@@ -207,10 +207,14 @@ check "a Pi worker inside a Claude session links as itself" "$(rows 'select(.sub
 a="$("$C" _bell pi:P-1)"; "$C" send bob pia hi x >/dev/null; b="$("$C" _bell pi:P-1)"; "$C" read pia >/dev/null; c="$("$C" _bell pi:P-1)"
 check "_bell rings only while mail waits" "$([ -z "$a" ] && echo quiet)/$(echo "$b" | grep -c 'read pia$')/$([ -z "$c" ] && echo quiet)" "quiet/1/quiet"
 ub() { "$C" send bob pia "$1" x >/dev/null; "$C" _bell pi:P-1 | cut -d. -f1; }
-check "_bell says Urgent while a waiting subject starts with URGENT:" "$(ub 'not URGENT: x')/$(ub 'URGENT: stop')/$(ub later)" "New telex/Urgent telex/Urgent telex"
-"$C" read pia >/dev/null
+check "_bell names the strongest waiting mail: INTERRUPT > URGENT > plain" "$(ub 'not URGENT: x')/$(ub 'URGENT: stop')/$(ub later)/$(ub 'INTERRUPT: now')/$(ub 'URGENT: again')" \
+  "New telex/Urgent telex/Urgent telex/Interrupt telex/Interrupt telex"
+"$C" read pia >/dev/null; check "_bell is quiet again once that mail is read" "$("$C" _bell pi:P-1)" ""
 PI_SESSION_ID=P-2 "$C" send old1 bob x y >/dev/null; PI_SESSION_ID=P-2 "$C" read new1 >/dev/null; "$C" send bob old1 hi x >/dev/null
 check "a session that took a second name still rings for the first" "$("$C" _bell pi:P-2 | grep -c 'read old1$')" "1"
+"$C" send bob new1 'INTERRUPT: stop' x >/dev/null
+check "an INTERRUPT on a session's second name is found and named" "$("$C" _bell pi:P-2 | grep -c '^Interrupt telex. Run: .* read new1$')" "1"
+"$C" read new1 >/dev/null
 "$C" read old1 >/dev/null; "$C" read bob >/dev/null
 
 # names ignore case

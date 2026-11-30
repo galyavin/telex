@@ -1,6 +1,6 @@
 # telex
 
-Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex and Pi sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except a busy Pi session, for `URGENT:` mail).
+Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex and Pi sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except a busy Pi session, for `URGENT:` or `INTERRUPT:` mail).
 
 One bash script and one JSONL file: no server or daemon to run, no dependencies beyond what macOS ships (on Linux, add jq).
 
