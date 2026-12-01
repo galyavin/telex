@@ -9,6 +9,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4               # runs pi/telex.ts as is (type stripping)
+        with:
+          node-version: 24
       - name: jq (Linux)
         if: runner.os == 'Linux'
         run: command -v jq || sudo apt-get install -y jq

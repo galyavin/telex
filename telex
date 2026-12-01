@@ -230,8 +230,7 @@ case "$cmd" in
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
     register "$1"
-    msgs="$(unread "$1")"
-    if [ -z "$msgs" ]; then echo "No unread mail for $1."; exit 0; fi
+    msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1."; exit 0; }
     n="$(printf '%s\n' "$msgs" | jq -n '[foreach inputs as $m (0; . + ($m.subject + $m.body | length)) | select(. <= 12000)]
       | [length, 1] | max')" || exit 1                  # show the first messages that fit ~12 KB, at least one
     printf '%s\n' "$msgs" | head -n "$n" | jq -r '"--- from \(.from) at \(.ts): \(.subject)\n\(.body)\n"' || exit 1
@@ -255,13 +254,12 @@ case "$cmd" in
       else sleep 1; fi
     done ;;
   _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3
-    m="$(grep -hv '"entrypoint":"sdk-cli"' "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | grep -o '"permissionMode":"[A-Za-z]*"' | tail -1 | cut -d'"' -f4)"
-    # the permission mode the session last ran in outside headless turns: a headless turn does not inherit the app's mode, so without it every write waits for an approval no one can give
+    m="$(grep -hv '"entrypoint":"sdk-cli"' "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | grep -o '"permissionMode":"[A-Za-z]*"' | tail -1 | cut -d'"' -f4)"   # the permission mode the session last ran in outside headless turns: a headless turn does not inherit the app's mode, so without it every write waits for an approval no one can give
     for i in 1 2 3; do
       cs="$(due "claude:$1")"; [ -n "$cs" ] || exit 0
       "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1 || exit 0
     done ;;
-  _bell)                              # for the Pi extension: the notice for the strongest unread mail on any of this session's names: Interrupt > Urgent > New
-    lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))|[(.subject|if startswith("INTERRUPT:") then 2 elif startswith("URGENT:") then 1 else 0 end),.to]]|max//empty|"\(["New","Urgent","Interrupt"][.[0]]) telex. Run: \($c) read \(.[1])"' ;;
+  _bell)                              # for the Pi extension: the notice for the strongest unread mail on any of this session's names (Interrupt > Urgent > New), then a key that changes with each new one
+    lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))]|select(length>0)|(map([(.subject|if startswith("INTERRUPT:") then 2 elif startswith("URGENT:") then 1 else 0 end),.to])|max) as $s|"\(["New","Urgent","Interrupt"][$s[0]]) telex. Run: \($c) read \($s[1])\n\(length) \(.[-1].ts)"' ;;
   *) usage ;;
 esac

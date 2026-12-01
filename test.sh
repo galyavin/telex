@@ -211,7 +211,7 @@ PI_SESSION_ID=P-1 CLAUDE_CODE_SESSION_ID=S-OUTER "$C" read pia >/dev/null
 check "a Pi worker inside a Claude session links as itself" "$(rows 'select(.subject=="join" and .from=="pia") | .body')" "pi:P-1"
 a="$("$C" _bell pi:P-1)"; "$C" send bob pia hi x >/dev/null; b="$("$C" _bell pi:P-1)"; "$C" read pia >/dev/null; c="$("$C" _bell pi:P-1)"
 check "_bell rings only while mail waits" "$([ -z "$a" ] && echo quiet)/$(echo "$b" | grep -c 'read pia$')/$([ -z "$c" ] && echo quiet)" "quiet/1/quiet"
-ub() { "$C" send bob pia "$1" x >/dev/null; "$C" _bell pi:P-1 | cut -d. -f1; }
+ub() { "$C" send bob pia "$1" x >/dev/null; "$C" _bell pi:P-1 | head -1 | cut -d. -f1; }
 check "_bell names the strongest waiting mail: INTERRUPT > URGENT > plain" "$(ub 'not URGENT: x')/$(ub 'URGENT: stop')/$(ub later)/$(ub 'INTERRUPT: now')/$(ub 'URGENT: again')" \
   "New telex/Urgent telex/Urgent telex/Interrupt telex/Interrupt telex"
 "$C" read pia >/dev/null; check "_bell is quiet again once that mail is read" "$("$C" _bell pi:P-1)" ""
@@ -221,6 +221,30 @@ check "a session that took a second name still rings for the first" "$("$C" _bel
 check "an INTERRUPT on a session's second name is found and named" "$("$C" _bell pi:P-2 | grep -c '^Interrupt telex. Run: .* read new1$')" "1"
 "$C" read new1 >/dev/null
 "$C" read old1 >/dev/null; "$C" read bob >/dev/null
+k1="$("$C" send bob pia a x >/dev/null; "$C" _bell pi:P-1 | tail -1)"; "$C" send bob other b x >/dev/null; k2="$("$C" _bell pi:P-1 | tail -1)"
+"$C" send bob pia c x >/dev/null; check "_bell's key changes with new mail for the session, not with other traffic" "$([ "$k1" = "$k2" ] && echo same)/$([ "$k2" != "$("$C" _bell pi:P-1 | tail -1)" ] && echo new)" "same/new"
+"$C" read pia >/dev/null; "$C" read other >/dev/null
+
+# the Pi extension itself, in node with a fake Pi: its turns never read the mail (a usage limit) while the room stays busy
+if command -v node >/dev/null || [ -n "${CI:-}" ]; then
+  PI_SESSION_ID=F-1 "$C" read pf >/dev/null
+  cat > "$T/pi.mjs" <<'JS'
+const [ext, C] = process.argv.slice(2), { execFileSync } = await import("node:child_process");
+const ticks = [], on = {}, log = []; let idle = true; globalThis.setInterval = f => (ticks.push(f), {});
+(await import(ext)).default({ on: (e, f) => (on[e] = f), sendUserMessage: (m, o) => log.push((o ? "steer " : "ring ") + m.split(" ")[0]) });
+on.session_start({}, { hasUI: true, sessionManager: { getSessionId: () => "F-1" }, isIdle: () => idle, abort: () => log.push("abort") });
+const step = (s, to = "pf") => { if (s) execFileSync(C, ["send", "bob", to, s, "x"]); ticks[0](); return new Promise(r => setTimeout(r, 500)); };
+await step("hi"); for (const i of [1, 2, 3, 4]) await step("noise", "pfo");      // failed turns, other traffic
+log.push("|"); await step("second");                                              // new mail rings once more
+log.push("|"); idle = false; await step("URGENT: u"); await step("noise", "pfo"); idle = true; await step();
+log.push("|"); idle = false; await step("INTERRUPT: i"); await step("noise", "pfo"); idle = true; await step();
+idle = false; await step("during the read"); await step("noise", "pfo"); idle = true; await step();   // no abort of the read turn
+console.log(log.join(" "));
+JS
+  check "Pi rings once per new message, steers once, aborts once, however busy the room" "$(node "$T/pi.mjs" "$SRC/pi/telex.ts" "$C" 2>&1)" \
+    "ring New | ring New | steer Urgent | abort ring Interrupt ring Interrupt"
+  "$C" read pf >/dev/null; "$C" read pfo >/dev/null
+else echo "skip the Pi extension test: no node"; fi
 
 # names ignore case
 check "Bob and bob are one mailbox" "$("$C" send carol Bob hi x)/$(unread bob)" "Sent to bob./1"
