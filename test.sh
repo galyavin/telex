@@ -25,7 +25,7 @@ case "$1" in
     done; echo ']' ;;
   auth) printf '{"loggedIn":%s}\n' "$(cat "$HOME/loggedin" 2>/dev/null || echo true)" ;;
   -p) echo "$(pwd -P) session=${CLAUDE_CODE_SESSION_ID:-} $*" >> "$HOME/wakes"   # env -i keeps HOME, USER, PATH, TELEX_DIR
-      sleep 0.3; [ -f "$HOME/noread" ] || eval "${4##*Run: }" >/dev/null 2>&1
+      for a in "$@"; do n="$a"; done; sleep 0.3; [ -f "$HOME/noread" ] || eval "${n##*Run: }" >/dev/null 2>&1   # the notice is the last argument
       echo "{\"session_id\":\"$3\"}" | perl -e 'alarm 3; exec @ARGV' "$TELEX_DIR/telex" listen >/dev/null 2>&1; echo $? >> "$HOME/hook-rc"   # the turn's Stop hook
       sleep "$(cat "$HOME/after" 2>/dev/null || echo 0)" ;;
 esac
@@ -145,6 +145,11 @@ printf '{"cwd":"%s"}\n{"cwd":"%s"}\n' "$T/moved-away" "$T/proj" > "$HOME/.claude
 CLAUDE_CODE_SESSION_ID=S-MV "$C" read mvx >/dev/null; echo S-MV > "$HOME/stopped"; : > "$FAKE_LOG"
 "$C" send bob mvx hi x >/dev/null; sleep 1.5
 check "a session whose first folder is gone is woken in its last one" "$(grep -c "^$(realpath "$T/proj") session= -p --resume S-MV" "$FAKE_LOG")/$(unread mvx)" "1/0"
+# a headless turn runs in the permission mode the session last used outside headless turns (the app does not pass it on)
+printf '{"cwd":"%s"}\n{"entrypoint":"claude-desktop","permissionMode":"bypassPermissions"}\n{"entrypoint":"sdk-cli","permissionMode":"default"}\n' "$T/proj" > "$HOME/.claude/projects/p/S-PM.jsonl"
+CLAUDE_CODE_SESSION_ID=S-PM "$C" read pmx >/dev/null; echo S-PM > "$HOME/stopped"; : > "$FAKE_LOG"
+"$C" send bob pmx hi x >/dev/null; sleep 1.5
+check "a woken session keeps its own permission mode" "$(grep -c -- "-p --resume S-PM --permission-mode bypassPermissions New telex\. Run: .*read pmx" "$FAKE_LOG")/$(unread pmx)" "1/0"
 # /clear or compaction moves a conversation to a new session id; the new transcript says where it came from
 mk() { mkdir -p "$HOME/.claude/projects/$1"; printf '{"type":"derived-from","v":1,"sessionId":"%s","sessions":[{"type":"claude_code_session","id":"%s","via":"%s"}]}\n{"cwd":"%s"}\n' "$2" "$3" "$4" "$T/proj" > "$HOME/.claude/projects/$1/$2.jsonl"; }
 link() { grep "\"from\":\"$1\",\"to\":\"telex\"" "$LOG" | tail -1 | grep -o 'claude:[^"]*'; }
