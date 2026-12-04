@@ -105,7 +105,7 @@ wake_claude() {                    # a stopped Claude session gets headless turn
 }
 wake_agy() {                       # Antigravity: a notice only to an idle conversation (a busy one would take it into its turn: its Stop hook rings it after). A notice starts a turn, so a burst gets one
   local h p t st; for h in "$HOME"/.gemini/antigravity/daemon/hub_*.json; do kill -0 "$(jq -r .pid "$h" 2>/dev/null)" 2>/dev/null && break; h=""; done
-  [ -n "$h" ] && p="$(jq -r .httpPort "$h")" && t="$(jq -r .csrfToken "$h")" && st="$(curl -sf --max-time 5 -H 'content-type: application/json' -H "x-antigravity-csrf-token: $t" -d "{\"conversationId\":\"$2\"}" "http://127.0.0.1:$p/product.v1.ConversationService/GetConversation" | jq -r '.state.runState // empty')" && [ -n "$st" ] || { echo "Antigravity isn't running; $1 gets it on its next turn there."; return; }
+  [ -n "$h" ] && p="$(jq -r .httpPort "$h")" && t="$(jq -r .csrfToken "$h")" && st="$(curl -sf --max-time 5 -H 'content-type: application/json' -H @<(printf "x-antigravity-csrf-token: %s\n" "$t") -d "{\"conversationId\":\"$2\"}" "http://127.0.0.1:$p/product.v1.ConversationService/GetConversation" | jq -r '.state.runState // empty')" && [ -n "$st" ] || { echo "Antigravity isn't running; $1 gets it on its next turn there."; return; }
   [ "$st" = RUN_STATE_IDLE ] && ANTIGRAVITY_LS_ADDRESS="127.0.0.1:$p" ANTIGRAVITY_CSRF_TOKEN="$t" "$HOME/.gemini/antigravity/bin/agentapi" send-message --title=telex "$2" "$(notice "$1")" >/dev/null 2>&1
 }
 

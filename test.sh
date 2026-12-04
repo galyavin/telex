@@ -44,6 +44,7 @@ printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/svc"\n' "$T" | tee "$T/bin/
 # fake Antigravity: curl answers GetConversation with $HOME/agy-<id> as its run state (none: not found); agentapi logs its sends
 cat > "$T/bin/curl" <<'EOF'
 #!/bin/sh
+echo "$*" >> "$HOME/curl-argv"
 for a in "$@"; do case "$a" in *conversationId*) c="$(echo "$a" | jq -r .conversationId)" ;; esac; done
 [ -f "$HOME/agy-$c" ] && printf '{"state":{"runState":"%s"}}\n' "$(cat "$HOME/agy-$c")" || exit 22
 EOF
@@ -257,12 +258,13 @@ else echo "skip the Pi extension test: no node"; fi
 
 # Antigravity: a notice only to an idle conversation, through the hub of a running Antigravity; its Stop hook rings after a turn
 sh -c 'exit 0' & wait $!; echo "{\"pid\":$!,\"httpPort\":1,\"csrfToken\":\"dead\"}" > "$HOME/.gemini/antigravity/daemon/hub_0.json"   # a dead Antigravity's hub
-echo "{\"pid\":$$,\"httpPort\":4242,\"csrfToken\":\"tk\"}" > "$HOME/.gemini/antigravity/daemon/hub_1.json"
+echo "{\"pid\":$$,\"httpPort\":4242,\"csrfToken\":\"tk-secret\"}" > "$HOME/.gemini/antigravity/daemon/hub_1.json"
 ANTIGRAVITY_CONVERSATION_ID=G-1 "$C" read ag >/dev/null; echo RUN_STATE_IDLE > "$HOME/agy-G-1"
 check "an Antigravity conversation links as agy:<id>" "$(rows 'select(.subject=="join" and .from=="ag") | .body')" "agy:G-1"
 "$C" send bob ag hi x >/dev/null; "$C" send bob ag again x >/dev/null
 check "an idle conversation gets one notice per burst (the notice starts a turn), through the live hub" "$(cat "$HOME/agy-sends")" \
   "127.0.0.1:4242 send-message --title=telex G-1 New telex. Run: ~/.telex/telex read ag"
+check "the Antigravity token never shows in curl's command line" "$(grep -c tk-secret "$HOME/curl-argv")/$(count "$HOME/curl-argv")" "0/2"
 hook() { (cd "$TELEX_DIR/agy" && echo "{\"terminationReason\":\"$1\",\"conversationId\":\"G-1\"}" | sh -c "$(jq -r '.telex.Stop[0].command' hooks.json)"); }
 check "the Stop hook continues only after a plain turn end with mail waiting" "$(hook NO_TOOL_CALL | jq -r .decision)/$(hook USER_CANCELED)" "continue/{}"
 "$C" read ag >/dev/null; check "the Stop hook is quiet once the mail is read" "$(hook NO_TOOL_CALL)" "{}"
