@@ -3,7 +3,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "jq -r 'select(.terminationReason == \"NO_TOOL_CALL\") | .conversationId' | while read -r c; do ../telex _bell \"agy:$c\"; done | jq -Rcn '[inputs][0] | if . then {decision: \"continue\", reason: .} else {} end'",
+        "command": "../telex _bell \"agy:$(jq -r 'select(.terminationReason == \"NO_TOOL_CALL\") | .conversationId')\" | jq -Rcn '[inputs][0] | if . then {decision: \"continue\", reason: .} else {} end'",
         "timeout": 10
       }
     ]

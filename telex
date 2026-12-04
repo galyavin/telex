@@ -46,11 +46,10 @@ lines() { jq -R -n "$@" "$LOG"; }                                # lenient: bad 
 LINKS='reduce (inputs|fromjson?|select(.to=="telex" and .subject=="join")) as $m ({}; .[$m.from] = $m.body)'
 session_of() { lines -r --arg c "$1" "$LINKS"' | .[$c] // empty'; }              # the session behind a name
 name_of() { lines -r --arg s "$1" "$LINKS"' | to_entries[] | select(.value == $s) | .key'; }   # every name linked to a session
-due() { local c none=1; for c in $(name_of "$1"); do none=0; [ "$(unread_n "$c")" -gt 0 ] && { echo "$c"; return 0; }; done
+due() { local c none=1; for c in $(name_of "$1"); do none=0; [ -n "$(unread "$c" 2>/dev/null)" ] && { echo "$c"; return 0; }; done
   return $none; }                  # prints one of a session's names with mail; fails when the session has no names left
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }       # names ignore case: Bob and bob are one mailbox
 unread() { lines -c --arg c "$1" 'inputs | fromjson? | select(.to == $c)'; }   # read mail is deleted, so all of it is unread
-unread_n() { unread "$1" 2>/dev/null | wc -l; }              # wc pads its count; callers only compare it as a number
 compact() {                        # under the lock: drop the first $2 messages to $1 (the ones just shown), keep the rest in order
   lines -c --arg c "$1" --argjson n "$2" 'foreach (inputs | fromjson?) as $m (0; if $m.to == $c then . + 1 else . end;
     if $m.to == $c and . <= $n then empty else $m end)' > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
@@ -233,8 +232,8 @@ case "$cmd" in
   _send)                              # args: recipient, its session id, the line, sender, [its machine]. Skip the wake only while a queued Codex notice
                                       # (under 10 minutes old) still covers mail that was already waiting; a Claude wake checks its lock
     register "$4" "${5:-}"
-    { [ -z "$(find "$DIR/.wake-$2" -mmin -10 2>/dev/null)" ] || [ "$(unread_n "$1")" -eq 0 ]; } && printf wake
-    append "$3"; unread "$1" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
+    pre="$(unread "$1")"; { [ -z "$(find "$DIR/.wake-$2" -mmin -10 2>/dev/null)" ] || [ -z "$pre" ]; } && printf wake
+    append "$3"; printf '%s\n%s\n' "$pre" "$3" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
     register "$1"
