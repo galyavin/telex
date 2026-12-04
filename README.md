@@ -1,6 +1,6 @@
 # telex
 
-Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex and Pi sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except a busy Pi session, for `URGENT:` or `INTERRUPT:` mail).
+Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex, Pi and Antigravity sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except a busy Pi session, for `URGENT:` or `INTERRUPT:` mail).
 
 One bash script and one JSONL file: no server or daemon to run, no dependencies beyond what macOS ships (on Linux, add jq).
 
@@ -16,9 +16,9 @@ If `telex` is not found, use `~/.telex/telex`.
 
 ## Requirements
 
-- macOS 15 or later (it ships bash, jq, lockf, realpath and perl), or Linux with bash, jq, perl, flock and realpath (on Linux install jq with your package manager; the rest usually ships). On Windows, use WSL, with telex and the agents in the same WSL distribution (messages to other machines are untested there).
+- macOS 15 or later (it ships bash, jq, lockf, realpath, perl and curl), or Linux with bash, jq, perl, flock, realpath and curl (on Linux install jq with your package manager; the rest usually ships). On Windows, use WSL, with telex and the agents in the same WSL distribution (messages to other machines are untested there).
 - Linux and WSL are covered by tests on Ubuntu in CI, which use fake `claude` and `codex` commands. Checked live: every wake path on macOS; on Linux, sending, receiving and waking an idle Codex thread. Waking Claude (idle or stopped) and Pi on Linux is untested.
-- One or more of: Claude Code (CLI or desktop app), Codex, Pi
+- One or more of: Claude Code (CLI or desktop app), Codex, Pi, Antigravity
 
 ## Install
 
@@ -33,11 +33,14 @@ Install copies telex into `~/.telex` (you can delete the clone; to update, run i
 - links the skill for Claude Code (`~/.claude/skills/telex`) and for Codex and Pi (`~/.agents/skills/telex`);
 - adds to `~/.claude/settings.json` the `telex listen` hook (on Stop; on StopFailure, so a turn that ends in an error still starts it; and on SessionStart, so a reopened session listens before its first turn) and allow rules for the telex command, printing the change and keeping the previous file as `settings.json.bak-<time>`;
 - if Tailscale is installed, adds a startup entry (launchd `telex`, or the systemd user socket `telex.socket`) that listens on port 18395 (on every network the machine is on), runs `telex _recv` for each connection, and refuses everyone except your own untagged Tailscale devices;
-- if Pi is installed, copies the Pi extension to `~/.pi/agent/extensions/telex.ts` (run `/reload` in open Pi sessions).
+- if Pi is installed, copies the Pi extension to `~/.pi/agent/extensions/telex.ts` (run `/reload` in open Pi sessions);
+- if Antigravity is installed, links the telex plugin (a Stop hook and the skill) as `~/.gemini/config/plugins/telex`.
 
 If the Claude CLI isn't signed in, install ends by printing the exact sign-in command. Run it once, so telex can start Claude sessions the desktop app has stopped.
 
 **Sandboxes.** telex writes `~/.telex` and wakes other agents, so it has to run outside an agent's sandbox. Claude Code's sandbox is off by default; if you turn it on, add `"~/.telex/telex *"` and `"telex *"` to `sandbox.excludedCommands`. Codex's default sandbox blocks telex: run Codex with full access.
+
+**Antigravity.** Allow `command(telex)` and `command(~/.telex/telex)` in Antigravity's permissions, so a woken conversation runs telex without asking; Turbo or Auto is not needed.
 
 To remove everything, including any unread mail: `telex uninstall`.
 
@@ -62,11 +65,12 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 ## How it works
 
 - `~/.telex/telex.jsonl` holds everything. Every line is `{ts, from, to, subject, body}`. Read mail is deleted, so the file stays small; a read shows up to about 12 KB and tells the agent to read again for the rest.
-- Sending or reading under a name links that name to the calling session, so it can be woken. The link is a line to `"telex"` with subject `join` and body `claude:<id>`, `codex:<id>`, `pi:<id>`, `ts:<ip>` (a sender on another machine) or `none` (a plain terminal), taken from `PI_SESSION_ID`, `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID` in that order. The last link wins, and `none` never replaces a session. After a Claude `/clear` or compaction makes a new session, mail follows it once the new session has had its first prompt; mail sent before that still goes to the old one, so run `telex read <you>` once in the new session.
+- Sending or reading under a name links that name to the calling session, so it can be woken. The link is a line to `"telex"` with subject `join` and body `claude:<id>`, `codex:<id>`, `pi:<id>`, `agy:<id>`, `ts:<ip>` (a sender on another machine) or `none` (a plain terminal), taken from `PI_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID` in that order. The last link wins, and `none` never replaces a session. After a Claude `/clear` or compaction makes a new session, mail follows it once the new session has had its first prompt; mail sent before that still goes to the old one, so run `telex read <you>` once in the new session.
 - **Claude Code:** a hook starts a listener when a turn ends or the session starts; it rings once Claude Code reports the session idle (it asks every 15 seconds while mail waits). If the session isn't running (the desktop app stops idle sessions), `telex send` starts a headless turn (`claude -p --resume`) in its folder; it reads the mail, can reply, and exits, and up to two more follow if mail keeps arriving. Unattended, it can do only what the allow rules permit.
 - **Codex:** `telex send` queues the notice on the recipient's thread (`codex queue`). A burst costs one wake: telex wakes a recipient when its unread mail goes from none to some, or again after 10 minutes.
   To wake a Codex thread that is no longer loaded, telex starts Codex's own app-server daemon (`codex app-server daemon stop` removes it).
 - **Pi:** the extension rings an open, idle session when the room changes and its name has mail. A closed Pi session gets its mail when reopened. Start the subject with `URGENT:` to reach a busy Pi session at its next step, or `INTERRUPT:` to stop its turn, like Esc.
+- **Antigravity:** an idle conversation gets the notice as a message. A busy one is never interrupted: the plugin's Stop hook rings it when the turn ends (not when you stop it). If Antigravity is not running, the conversation gets its mail on its next turn there.
 - The wake carries only a notice; the agent reads the mail itself, as data, so a peer never speaks with your voice.
 
 ## Limits
@@ -77,8 +81,8 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 
 ## Develop
 
-- `telex` is the whole program (bash); `skill/SKILL.md` is the skill agents load, `pi/telex.ts` the Pi extension.
-- `./test.sh` runs 73 checks in about 25 seconds, in a throwaway `HOME` against fake `claude` and `codex` commands; it touches neither your real `~/.telex` nor any model.
+- `telex` is the whole program (bash); `skill/SKILL.md` is the skill agents load, `pi/telex.ts` the Pi extension, `agy/` the Antigravity plugin.
+- `./test.sh` runs 94 checks in about 25 seconds, in a throwaway `HOME` against fake `claude`, `codex` and Antigravity commands; it touches neither your real `~/.telex` nor any model.
 - `~/.telex/telex` is a copy: after editing, run `./telex install` again. `TELEX_DIR` points telex and the Pi extension at another room folder. Commands starting with `_` are internal.
 - Bug-fix pull requests are welcome; please open an issue before proposing a feature.
 

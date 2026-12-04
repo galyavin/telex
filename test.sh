@@ -3,8 +3,8 @@
 set -u
 SRC="$(cd "$(dirname "$0")" && pwd -P)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export HOME="$T/home" TELEX_DIR="$T/home/.telex"; unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_CODE_EXECPATH PI_SESSION_ID
-mkdir -p "$HOME/.claude" "$HOME/.pi/agent" "$T/bin"; C="$SRC/telex"; LOG="$TELEX_DIR/telex.jsonl"
+export HOME="$T/home" TELEX_DIR="$T/home/.telex"; unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_CODE_EXECPATH PI_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_LS_ADDRESS ANTIGRAVITY_CSRF_TOKEN
+mkdir -p "$HOME/.claude" "$HOME/.pi/agent" "$HOME/.gemini/config" "$T/bin"; C="$SRC/telex"; LOG="$TELEX_DIR/telex.jsonl"
 fails=0
 count() { wc -l < "${1:-/dev/stdin}" | tr -d ' '; }          # lines in a file, or on stdin
 rows() { jq -R -r "fromjson? | $1" "$LOG"; }                       # the room, lenient like telex itself
@@ -40,18 +40,27 @@ case "\$1 \$2" in "ip -4") case "\$3" in "") echo 127.0.0.2 ;; m2host|127.0.0.1)
     elif [ "\$3" = 127.0.0.1 ] && [ "\$HOME" = "$T/m2" ] && [ -f "$T/whois" ]; then cat "$T/whois"
     else echo '{"Node":{},"UserProfile":{"LoginName":"me@x"}}'; fi ;; esac
 EOF
-printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/svc"\n' "$T" | tee "$T/bin/launchctl" > "$T/bin/systemctl"; chmod +x "$T/bin/"*
+printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/svc"\n' "$T" | tee "$T/bin/launchctl" > "$T/bin/systemctl"
+# fake Antigravity: curl answers GetConversation with $HOME/agy-<id> as its run state (none: not found); agentapi logs its sends
+cat > "$T/bin/curl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do case "$a" in *conversationId*) c="$(echo "$a" | jq -r .conversationId)" ;; esac; done
+[ -f "$HOME/agy-$c" ] && printf '{"state":{"runState":"%s"}}\n' "$(cat "$HOME/agy-$c")" || exit 22
+EOF
+mkdir -p "$HOME/.gemini/antigravity/bin" "$HOME/.gemini/antigravity/daemon"; printf '#!/bin/sh\necho "$ANTIGRAVITY_LS_ADDRESS $*" >> "$HOME/agy-sends"\n' > "$HOME/.gemini/antigravity/bin/agentapi"
+chmod +x "$T/bin/"* "$HOME/.gemini/antigravity/bin/agentapi"
 export PATH="$T/bin:$PATH"
 
 # install from a download that is then deleted (uninstall at the end must give back these settings exactly)
 echo '{"model":"m","permissions":{"allow":["Bash(ls:*)"]}}' > "$HOME/.claude/settings.json"; cp "$HOME/.claude/settings.json" "$T/settings.orig"
-mkdir -p "$T/dl"; cp -R "$SRC/telex" "$SRC/skill" "$SRC/pi" "$T/dl/"; echo false > "$HOME/loggedin"
+mkdir -p "$T/dl"; cp -R "$SRC/telex" "$SRC/skill" "$SRC/pi" "$SRC/agy" "$T/dl/"; echo false > "$HOME/loggedin"
 out="$("$T/dl/telex" install)"; rm -rf "$T/dl" "$HOME/loggedin"
 check "install works without its download" "$([ -f "$TELEX_DIR/telex" ] && [ ! -L "$TELEX_DIR/telex" ] && echo '{}' | "$TELEX_DIR/telex" listen \
   && cat "$HOME/.claude/skills/telex/SKILL.md" "$HOME/.agents/skills/telex/SKILL.md" >/dev/null && echo yes)" "yes"
 check "install adds the hooks and allow rules, keeps the rest" \
   "$(jq -c '[(.hooks.Stop|length), (.hooks.StopFailure|length), (.hooks.SessionStart|length), (.permissions.allow|length), .model]' "$HOME/.claude/settings.json")" '[1,1,1,3,"m"]'
 check "install copies the Pi extension" "$(cmp -s "$SRC/pi/telex.ts" "$HOME/.pi/agent/extensions/telex.ts" && echo pi)" "pi"
+check "install links the Antigravity plugin, with its skill" "$(readlink "$HOME/.gemini/config/plugins/telex")/$(count "$HOME/.gemini/config/plugins/telex/skills/telex/SKILL.md")" "$TELEX_DIR/agy/$(count "$SRC/skill/SKILL.md")"
 check "install says how to sign in the CLI" "$(echo "$out" | grep -cF "\"$T/bin/claude\" auth login")" "1"
 "$TELEX_DIR/telex" install >/dev/null; check "install again from the installed copy" "$?/$(jq '.hooks.Stop|length' "$HOME/.claude/settings.json")" "0/1"
 
@@ -246,6 +255,24 @@ JS
   "$C" read pf >/dev/null; "$C" read pfo >/dev/null
 else echo "skip the Pi extension test: no node"; fi
 
+# Antigravity: a notice only to an idle conversation, through the hub of a running Antigravity; its Stop hook rings after a turn
+sh -c 'exit 0' & wait $!; echo "{\"pid\":$!,\"httpPort\":1,\"csrfToken\":\"dead\"}" > "$HOME/.gemini/antigravity/daemon/hub_0.json"   # a dead Antigravity's hub
+echo "{\"pid\":$$,\"httpPort\":4242,\"csrfToken\":\"tk\"}" > "$HOME/.gemini/antigravity/daemon/hub_1.json"
+ANTIGRAVITY_CONVERSATION_ID=G-1 "$C" read ag >/dev/null; echo RUN_STATE_IDLE > "$HOME/agy-G-1"
+check "an Antigravity conversation links as agy:<id>" "$(rows 'select(.subject=="join" and .from=="ag") | .body')" "agy:G-1"
+"$C" send bob ag hi x >/dev/null; "$C" send bob ag again x >/dev/null
+check "an idle conversation gets one notice per burst, through the live hub" "$(cat "$HOME/agy-sends")/$([ -e "$TELEX_DIR/.wake-G-1" ] && echo wake)" \
+  "127.0.0.1:4242 send-message --title=telex G-1 New telex. Run: ~/.telex/telex read ag/wake"
+hook() { (cd "$TELEX_DIR/agy" && echo "{\"terminationReason\":\"$1\",\"conversationId\":\"G-1\"}" | sh -c "$(jq -r '.telex.Stop[0].command' hooks.json)"); }
+check "the Stop hook continues only after a plain turn end with mail waiting" "$(hook NO_TOOL_CALL | jq -r .decision)/$(hook USER_CANCELED)" "continue/{}"
+"$C" read ag >/dev/null; check "the Stop hook is quiet once the mail is read" "$(hook NO_TOOL_CALL)" "{}"
+rm "$TELEX_DIR/.wake-G-1"; echo RUN_STATE_RUNNING > "$HOME/agy-G-1"
+check "a busy conversation gets no notice" "$("$C" send bob ag busy x | count)/$(count "$HOME/agy-sends")" "1/1"; "$C" read ag >/dev/null
+rm "$HOME/agy-G-1"; a="$("$C" send bob ag gone x | grep -c "Antigravity isn't running; ag gets it")"; "$C" read ag >/dev/null
+echo RUN_STATE_IDLE > "$HOME/agy-G-1"; rm "$HOME/.gemini/antigravity/daemon/hub_1.json"
+check "an unknown conversation, or only a dead Antigravity's hub: no notice, and says so" "$a/$("$C" send bob ag off x | grep -c "Antigravity isn't running")/$(count "$HOME/agy-sends")" "1/1/1"
+"$C" read ag >/dev/null
+
 # names ignore case
 check "Bob and bob are one mailbox" "$("$C" send carol Bob hi x)/$(unread bob)" "Sent to bob./1"
 uh() { "$C" send carol uh1 "$1" x | sed 's/.*reads)//'; }                # a sender sees mail piling up; a new name gets the same hint
@@ -349,6 +376,6 @@ printf '#!/bin/sh\necho foreign\n' > "$LB/telex"; chmod +x "$LB/telex"; "$C" uni
 check "uninstall leaves a foreign telex" "$("$LB/telex")" "foreign"
 check "uninstall gives back the user's settings exactly" "$(jq -S . "$HOME/.claude/settings.json")" "$(jq -S . "$T/settings.orig")"
 check "uninstall removes what install added, and the room" \
-  "$(find "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.pi/agent/extensions" -name '*telex*' 2>/dev/null | count)/$([ -e "$TELEX_DIR" ] && echo left || echo gone)/$(svc)" "0/gone/0"
+  "$(find "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.pi/agent/extensions" "$HOME/.gemini/config/plugins" -name '*telex*' 2>/dev/null | count)/$([ -e "$TELEX_DIR" ] && echo left || echo gone)/$(svc)" "0/gone/0"
 
 echo; [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

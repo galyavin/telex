@@ -57,12 +57,13 @@ compact() {                        # under the lock: drop the first $2 messages 
 }
 here() { if [ -n "${PI_SESSION_ID:-}" ]; then echo "pi:$PI_SESSION_ID"          # Pi first: a Pi worker started by
   elif [ -n "${CLAUDE_CODE_SESSION_ID:-}" ]; then echo "claude:$CLAUDE_CODE_SESSION_ID"   # another agent inherits its id
-  elif [ -n "${CODEX_THREAD_ID:-}" ]; then echo "codex:$CODEX_THREAD_ID"; else echo none; fi; }
+  elif [ -n "${CODEX_THREAD_ID:-}" ]; then echo "codex:$CODEX_THREAD_ID"
+  elif [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then echo "agy:$ANTIGRAVITY_CONVERSATION_ID"; else echo none; fi; }
 register() {                       # under the lock: link the name to this session (or to $2, another machine); one that can't be woken never replaces one that can
   local cur old; cur="${2:-$(here)}"; old="$(session_of "$1")"
   [ "$cur" = "$old" ] && return 0
   [ "$cur" = none ] && [ -n "$old" ] && return 0
-  [[ "$cur" == ts:* && "$old" =~ ^(claude|codex|pi): ]] && return 0      # a remote machine's namesake never takes a local name
+  [[ "$cur" == ts:* && "$old" =~ ^(claude|codex|pi|agy): ]] && return 0      # a remote machine's namesake never takes a local name
   append "$(line "$1" telex join "$cur")"
 }
 claude_bin() {                     # the running Claude's own binary, else the newest one bundled with the desktop app, else PATH
@@ -102,6 +103,11 @@ wake_claude() {                    # a stopped Claude session gets headless turn
     && echo "$name's session was stopped; started a turn for it to read this." \
     || echo "Could not wake $name; the mail waits."   # the subshell returns once the drive is detached
 }
+wake_agy() {                       # Antigravity: a notice only to an idle conversation (a busy one would take it into its turn; the Stop hook rings then)
+  local h p t st; for h in "$HOME"/.gemini/antigravity/daemon/hub_*.json; do kill -0 "$(jq -r .pid "$h" 2>/dev/null)" 2>/dev/null && break; h=""; done
+  [ -n "$h" ] && p="$(jq -r .httpPort "$h")" && t="$(jq -r .csrfToken "$h")" && st="$(curl -sf --max-time 5 -H 'content-type: application/json' -H "x-antigravity-csrf-token: $t" -d "{\"conversationId\":\"$2\"}" "http://127.0.0.1:$p/product.v1.ConversationService/GetConversation" | jq -r '.state.runState // empty')" && [ -n "$st" ] || { echo "Antigravity isn't running; $1 gets it on its next turn there."; return; }
+  [ "$st" = RUN_STATE_IDLE ] && ANTIGRAVITY_LS_ADDRESS="127.0.0.1:$p" ANTIGRAVITY_CSRF_TOKEN="$t" "$HOME/.gemini/antigravity/bin/agentapi" send-message --title=telex "$2" "$(notice "$1")" >/dev/null 2>&1 && touch "$DIR/.wake-$2"
+}
 
 deliver() {                        # store "from to line [sender's machine]" here and wake the recipient here
   local target sid due; target="$(session_of "$2")"; sid="${target#*:}"
@@ -110,7 +116,7 @@ deliver() {                        # store "from to line [sender's machine]" her
   if [ -n "$target" ]; then echo "Sent to $2$u."
   else echo "Sent to $2 (new name; it gets this when it first reads)$u."; fi
   [[ "$due" == wake* ]] || exit 0
-  case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; esac
+  case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; agy:*) wake_agy "$2" "$sid" ;; esac
   exit 0
 }
 ts() { TAILSCALE_BE_CLI=1 "$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)" "$@" 2>/dev/null; }
@@ -162,9 +168,11 @@ case "$cmd" in
     rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)
     src="$(dirname "$(realpath "$0")")"; room
-    for f in telex skill/SKILL.md pi/telex.ts; do   # copy, so the download can go; mv swaps files under running listeners safely
+    for f in telex skill/SKILL.md pi/telex.ts agy/plugin.json agy/hooks.json; do   # copy, so the download can go; mv swaps files under running listeners safely
       mkdir -p "$(dirname "$DIR/$f")" && cp "$src/$f" "$DIR/$f.tmp" && mv "$DIR/$f.tmp" "$DIR/$f" || die "cannot copy $f into $DIR"
     done
+    mkdir -p "$DIR/agy/skills" && ln -sfn ../../skill "$DIR/agy/skills/telex"; g="$HOME/.gemini/config/plugins"   # the Antigravity plugin: Stop hook and skill
+    [ -d "${g%/*}" ] && mkdir -p "$g" && ln -sfn "$DIR/agy" "$g/telex" && echo "linked $g/telex (Antigravity)"
     for d in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
       mkdir -p "$d"
       if [ -L "$d/telex" ] || [ ! -e "$d/telex" ]; then ln -sfn "$DIR/skill" "$d/telex" && echo "linked $d/telex"
@@ -213,12 +221,12 @@ case "$cmd" in
     fi
     for d in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
       [ "$(readlink "$d/telex")" = "$DIR/skill" ] && rm "$d/telex"
-    done
+    done; g="$HOME/.gemini/config/plugins/telex"; [ "$(readlink "$g")" = "$DIR/agy" ] && rm "$g"
     [ "$DIR" = "$HOME/.telex" ] && [ "$(readlink "$BIN")" = "$DIR/telex" ] && rm "$BIN"
     [ "$DIR" = "$HOME/.telex" ] && remote off
     rm -f "$HOME/.pi/agent/extensions/telex.ts" "$DIR/telex" "$DIR/skill/SKILL.md" \
-      "$DIR/pi/telex.ts" "$LOG" "$LOG.tmp" "$LOCK" "$DIR"/.listen-* "$DIR"/.wake-*
-    rmdir "$DIR/skill" "$DIR/pi" "$DIR" 2>/dev/null
+      "$DIR/pi/telex.ts" "$DIR"/agy/*.json "$DIR/agy/skills/telex" "$LOG" "$LOG.tmp" "$LOCK" "$DIR"/.listen-* "$DIR"/.wake-*
+    rmdir "$DIR/skill" "$DIR/pi" "$DIR/agy/skills" "$DIR/agy" "$DIR" 2>/dev/null
     echo "telex removed."; exit 0 ;;
 
   _join) register "$1" "${2:-}" ;;
