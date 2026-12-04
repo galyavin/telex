@@ -8,7 +8,7 @@ labels: bug
 
 **OS:**
 
-**Hosts involved, with versions** (`claude --version`, `codex --version`, `pi --version`):
+**Hosts involved, with versions** (`claude --version`, `codex --version`, `pi --version`, Antigravity app version):
 
 **Steps:**
 

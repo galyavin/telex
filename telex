@@ -22,7 +22,7 @@ telex: notes between agents on this machine, kept in $LOG
   telex send <from> <to> <subject> [body]    send a note (as <from>); <to> may be name@host, a machine on your Tailscale
   telex read <name>                          print your unread mail (it is then deleted)
   telex listen                               hook: wakes this Claude session for its mail
-  telex install                              copy telex to $DIR and set up Claude, Codex and Pi
+  telex install                              copy telex to $DIR and set up Claude, Codex, Pi and Antigravity
   telex uninstall                            remove all of that, and the room
 
 Sending or reading under a name links that name to this session, so it gets
@@ -267,7 +267,7 @@ case "$cmd" in
       cs="$(due "claude:$1")"; [ -n "$cs" ] || exit 0
       "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1 || exit 0
     done ;;
-  _bell)                              # for the Pi extension: the notice for the strongest unread mail on any of this session's names (Interrupt > Urgent > New), then a key that changes with each new one
+  _bell)                              # for the Pi extension and the Antigravity Stop hook: the notice for the strongest unread mail on any of this session's names (Interrupt > Urgent > New), then a key that changes with each new one
     lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))]|select(length>0)|(map([(.subject|if startswith("INTERRUPT:") then 2 elif startswith("URGENT:") then 1 else 0 end),.to])|max) as $s|"\(["New","Urgent","Interrupt"][$s[0]]) telex. Run: \($c) read \($s[1])\n\(length) \(.[-1].ts)"' ;;
   *) usage ;;
 esac
