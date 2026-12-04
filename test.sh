@@ -47,7 +47,7 @@ cat > "$T/bin/curl" <<'EOF'
 for a in "$@"; do case "$a" in *conversationId*) c="$(echo "$a" | jq -r .conversationId)" ;; esac; done
 [ -f "$HOME/agy-$c" ] && printf '{"state":{"runState":"%s"}}\n' "$(cat "$HOME/agy-$c")" || exit 22
 EOF
-mkdir -p "$HOME/.gemini/antigravity/bin" "$HOME/.gemini/antigravity/daemon"; printf '#!/bin/sh\necho "$ANTIGRAVITY_LS_ADDRESS $*" >> "$HOME/agy-sends"\n' > "$HOME/.gemini/antigravity/bin/agentapi"
+mkdir -p "$HOME/.gemini/antigravity/bin" "$HOME/.gemini/antigravity/daemon"; printf '#!/bin/sh\necho "$ANTIGRAVITY_LS_ADDRESS $*" >> "$HOME/agy-sends"; echo RUN_STATE_RUNNING > "$HOME/agy-$3"\n' > "$HOME/.gemini/antigravity/bin/agentapi"
 chmod +x "$T/bin/"* "$HOME/.gemini/antigravity/bin/agentapi"
 export PATH="$T/bin:$PATH"
 
@@ -261,12 +261,11 @@ echo "{\"pid\":$$,\"httpPort\":4242,\"csrfToken\":\"tk\"}" > "$HOME/.gemini/anti
 ANTIGRAVITY_CONVERSATION_ID=G-1 "$C" read ag >/dev/null; echo RUN_STATE_IDLE > "$HOME/agy-G-1"
 check "an Antigravity conversation links as agy:<id>" "$(rows 'select(.subject=="join" and .from=="ag") | .body')" "agy:G-1"
 "$C" send bob ag hi x >/dev/null; "$C" send bob ag again x >/dev/null
-check "an idle conversation gets one notice per burst, through the live hub" "$(cat "$HOME/agy-sends")/$([ -e "$TELEX_DIR/.wake-G-1" ] && echo wake)" \
-  "127.0.0.1:4242 send-message --title=telex G-1 New telex. Run: ~/.telex/telex read ag/wake"
+check "an idle conversation gets one notice per burst (the notice starts a turn), through the live hub" "$(cat "$HOME/agy-sends")" \
+  "127.0.0.1:4242 send-message --title=telex G-1 New telex. Run: ~/.telex/telex read ag"
 hook() { (cd "$TELEX_DIR/agy" && echo "{\"terminationReason\":\"$1\",\"conversationId\":\"G-1\"}" | sh -c "$(jq -r '.telex.Stop[0].command' hooks.json)"); }
 check "the Stop hook continues only after a plain turn end with mail waiting" "$(hook NO_TOOL_CALL | jq -r .decision)/$(hook USER_CANCELED)" "continue/{}"
 "$C" read ag >/dev/null; check "the Stop hook is quiet once the mail is read" "$(hook NO_TOOL_CALL)" "{}"
-rm "$TELEX_DIR/.wake-G-1"; echo RUN_STATE_RUNNING > "$HOME/agy-G-1"
 check "a busy conversation gets no notice" "$("$C" send bob ag busy x | count)/$(count "$HOME/agy-sends")" "1/1"; "$C" read ag >/dev/null
 rm "$HOME/agy-G-1"; a="$("$C" send bob ag gone x | grep -c "Antigravity isn't running; ag gets it")"; "$C" read ag >/dev/null
 echo RUN_STATE_IDLE > "$HOME/agy-G-1"; rm "$HOME/.gemini/antigravity/daemon/hub_1.json"
