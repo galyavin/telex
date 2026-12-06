@@ -16,6 +16,7 @@ unread() { "$C" read "$1" | grep -c '^--- from'; }
 # the status in $HOME/status-<id> (default idle). A fake headless turn logs itself and reads its mail.
 cat > "$T/bin/claude" <<'EOF'
 #!/bin/sh
+[ -d "$PWD" ] || { echo "The current directory no longer exists" >&2; exit 1; }   # like the real one
 case "$1" in
   agents) printf '['; sep=
     for s in $(jq -R -n -r 'inputs | fromjson? | select(.to == "telex" and .subject == "join") | .body
@@ -98,6 +99,9 @@ check "the same session coming back gets waiting mail" "$(CLAUDE_CODE_SESSION_ID
 # listener: rings once Claude Code's own session list says the session is idle
 hookin() { echo "{\"session_id\":\"$1\"}"; }
 hookin NOPE | "$C" listen; check "listener: non-member exits" "$?" "0"
+CLAUDE_CODE_SESSION_ID=S-GONE "$C" read gone >/dev/null; "$C" send bob gone hi x >/dev/null; mkdir "$T/gone"
+( cd "$T/gone" && rmdir "$T/gone" && hookin S-GONE | perl -e 'alarm 5; exec @ARGV' "$C" listen 2>/dev/null; echo $? > "$T/gone.rc" )
+check "listener: rings when its folder was deleted" "$(cat "$T/gone.rc")" "2"; "$C" read gone >/dev/null
 "$C" send bob alice ring x >/dev/null; hookin S-A | "$C" listen 2>/dev/null; check "listener: rings when mail waits and the session is idle" "$?" "2"
 "$C" read alice >/dev/null
 CLAUDE_CODE_SESSION_ID=S-B "$C" read bea >/dev/null; echo busy > "$HOME/status-S-B"         # checked at the end: it asks every 15 s

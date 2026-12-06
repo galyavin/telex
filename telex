@@ -69,10 +69,10 @@ claude_bin() {                     # the running Claude's own binary, else the n
   [ -x "${CLAUDE_CODE_EXECPATH:-}" ] && { echo "$CLAUDE_CODE_EXECPATH"; return; }
   ls -dt "$HOME/Library/Application Support/Claude/claude-code/"*/*/claude.app/Contents/MacOS/claude 2>/dev/null | head -1 | grep . \
     || command -v claude; }
-signed_in() { "$1" auth status 2>/dev/null | jq -e '.loggedIn' >/dev/null; }
+signed_in() { (cd / && "$1" auth status) 2>/dev/null | jq -e '.loggedIn' >/dev/null; }
 save_settings() { cp "$SETTINGS" "$SETTINGS.bak-$(date +%Y%m%d%H%M%S)" && printf '%s\n' "$1" > "$SETTINGS"; }   # the old file is kept beside it
-status_of() {                      # idle, busy, waiting, stopped (not listed) or unknown, from Claude's own session list
-  "$(claude_bin)" agents --json 2>/dev/null \
+status_of() {                      # idle, busy, waiting, stopped (not listed) or unknown, from Claude's own session list; asked from / since Claude won't start in a deleted folder (a listener keeps its hook's)
+  (cd / && "$(claude_bin)" agents --json) 2>/dev/null \
     | jq -r --arg s "$1" 'select(type == "array") | first(.[] | select(.sessionId == $s) | .status // "idle") // "stopped"' 2>/dev/null \
     | grep . || echo unknown; }                  # anything but a real session list prints nothing, which reads as unknown
 wake_codex() {                     # the .wake file marks a notice already queued: Codex has no lock to tell us
