@@ -164,6 +164,12 @@ printf '{"cwd":"%s"}\n{"entrypoint":"claude-desktop","permissionMode":"bypassPer
 CLAUDE_CODE_SESSION_ID=S-PM "$C" read pmx >/dev/null; echo S-PM > "$HOME/stopped"; : > "$FAKE_LOG"
 "$C" send bob pmx hi x >/dev/null; sleep 1.5
 check "a woken session keeps its own permission mode" "$(grep -c -- "-p --resume S-PM --permission-mode bypassPermissions New telex\. Run: .*read pmx" "$FAKE_LOG")/$(unread pmx)" "1/0"
+# a listener that outlived its session still holds its lock: the listener lets go on seeing the mail and wakes the session itself
+echo '{"cwd":"'"$T/proj"'"}' > "$HOME/.claude/projects/p/S-OLD.jsonl"; CLAUDE_CODE_SESSION_ID=S-OLD "$C" read oldl >/dev/null
+( hookin S-OLD | "$C" listen >/dev/null 2>&1 ) & ol=$!; sleep 0.5; echo S-OLD > "$HOME/stopped"; : > "$FAKE_LOG"
+out="$("$C" send bob oldl hi x)"; sleep 1.5; wait $ol
+check "a stale listener's lock: the first send still starts a turn" "$(grep -c -- '-p --resume S-OLD' "$FAKE_LOG")/$(echo "$out" | grep -c 'on the way')/$(unread oldl)" "1/1/0"
+: > "$HOME/stopped"
 # /clear or compaction moves a conversation to a new session id; the new transcript says where it came from
 mk() { mkdir -p "$HOME/.claude/projects/$1"; printf '{"type":"derived-from","v":1,"sessionId":"%s","sessions":[{"type":"claude_code_session","id":"%s","via":"%s"}]}\n{"cwd":"%s"}\n' "$2" "$3" "$4" "$T/proj" > "$HOME/.claude/projects/$1/$2.jsonl"; }
 link() { grep "\"from\":\"$1\",\"to\":\"telex\"" "$LOG" | tail -1 | grep -o 'claude:[^"]*'; }
