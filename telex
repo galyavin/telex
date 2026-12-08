@@ -34,8 +34,8 @@ EOF
 valid() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$ ]] && [ "$1" != telex ] \
   || die "a name is 1-32 letters, digits, '.', '_' or '-' (and not 'telex', which is the room itself)"; }
 room() { mkdir -p "$DIR" && touch "$LOG" || die "cannot write $LOG (an agent sandbox may be blocking it: telex must run outside it)"; }
-if command -v lockf >/dev/null 2>&1; then WAIT=(lockf -k); TRY=(lockf -s -k -t 0); SOON=(lockf -s -k -t 20)    # macOS; Linux has flock. Both keep the lock file;
-else WAIT=(flock); TRY=(flock -n -E 75); SOON=(flock -w 20 -E 75); fi             # TRY gives up at once with exit 75 when the lock is held, SOON after 20 s
+if command -v lockf >/dev/null 2>&1; then WAIT=(lockf -k); TRY=(lockf -s -k -t 0)    # macOS; Linux has flock. Both keep the lock file;
+else WAIT=(flock); TRY=(flock -n -o -E 75); fi                                    # TRY gives up at once with exit 75 when the lock is held; -o: as lockf, its command does not hold it
 locked() { "${WAIT[@]}" "$LOCK" "$0" "$@"; }
 append() { printf '%s\n' "$1" >> "$LOG"; }
 notice() { echo "New telex. Run: $CMD read $1"; }
@@ -85,7 +85,7 @@ wake_claude() {                    # a stopped Claude session gets headless turn
   local name="$1" sid="$2" cl cwd self st f n; st="$(status_of "$sid")"; f=("$HOME"/.claude/projects/*/"$sid".jsonl)
   [ "$st" = stopped ] && [ -f "$f" ] && n="$(grep -lE "\"id\":\"$sid\",\"via\":\"(clear|compact)\"" "${f%/*}"/*.jsonl | grep -vxF "$f" | head -1)" \
     && n="${n##*/}" && n="${n%.jsonl}" && [ -n "$n" ] && { locked _join "$name" "claude:$n"; wake_claude "$name" "$n"; return; }   # /clear or compaction moved it to a new session (only in its folder; a /resume is not one)
-  "${TRY[@]}" "$DIR/.listen-$sid" true || { [ "$st" = stopped ] && pgrep -f "_listen $sid" >/dev/null && "${SOON[@]}" "$DIR/.listen-$sid" true; } || { [ "$st" != stopped ] || echo "$name's session was stopped; a turn for it is on the way."; return 1; }   # held by a listener (one that outlived a stopped session lets go once it sees this mail: wait) or a headless drive (it reads this)
+  "${TRY[@]}" "$DIR/.listen-$sid" true || { [ "$st" != stopped ] || echo "$name's session was stopped; a turn for it is on the way."; return 1; }   # a listener or a headless drive already has it: either wakes it
   cl="$(claude_bin)"; self="$(realpath "$0")"; p="$PATH"; [ "$CMD" = telex ] && p="$HOME/.local/bin:$p"
   case "$st" in
     stopped) ;;                                           # only a real session list may say "stopped"
@@ -164,7 +164,7 @@ case "$cmd" in
     sid="$(jq -r '.session_id // empty' 2>/dev/null)"
     [ -n "$sid" ] && grep -qF "claude:$sid" "$LOG" 2>/dev/null || exit 0      # non-members leave fast
     "${TRY[@]}" "$DIR/.listen-$sid" "$0" _listen "$sid"                 # one listener per session
-    rc=$?; [ "$rc" = 3 ] && { n="$(due "claude:$sid")" && wake_claude "$n" "$sid" >/dev/null; rc=0; }; exit $(( rc == 75 ? 0 : rc )) ;;   # 75: a listener, or the drive of a headless wake, holds it
+    rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)
     src="$(dirname "$(realpath "$0")")"; room
     for f in telex skill/SKILL.md pi/telex.ts agy/plugin.json agy/hooks.json; do   # copy, so the download can go; mv swaps files under running listeners safely
@@ -256,7 +256,7 @@ case "$cmd" in
         cs="$(due "claude:$sid")" || exit 0; lsize="$ls"
       fi
       if [ -n "$cs" ]; then
-        case "$(status_of "$sid")" in idle) notice "$cs" >&2; exit 2 ;; stopped) exit 3 ;; esac   # 3: its listen hook wakes it once this lock is gone
+        case "$(status_of "$sid")" in idle) notice "$cs" >&2; exit 2 ;; stopped) ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0 ;; esac   # stopped: a waker starts its turn once this lock is gone
         sleep 15                                    # busy, waiting for its user, or unknown: ask again later
       else sleep 1; fi
     done ;;
