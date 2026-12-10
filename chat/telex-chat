@@ -74,7 +74,7 @@ def record(entries):                   # saves the ones not saved before (key: t
 
 def tap(skip=()):                      # copy every room line into history, for any recipient; reading nothing, so agents still get their mail
     rm = room(); h = hosts(rm)
-    return record([{**m, "host": h.get(m["from"])} for m in rm if m["to"] != "telex" and "receipt" not in m and (m["from"], m["to"], m["body"]) not in skip])
+    return record([{**m, "host": h.get(m["from"])} for m in rm if m["to"] != "telex" and m.get("receipt") != "read" and (m["from"], m["to"], m["body"]) not in skip])
 
 
 def rewrite(es):                       # under HLOCK: temp file + rename, so a crash leaves the old or the new file
@@ -107,7 +107,7 @@ def ingest(me=ME):   # read one own name's mail: snapshot lines match exactly, l
         for i, hd in enumerate(heads):
             stop = heads[i + 1].start() if i + 1 < len(heads) else len(rest)
             new.append({"ts": hd[3], "from": hd[2], "subject": hd[4], "body": rest[hd.end() + 1:stop][:-2]} | ({"receipt": "read"} if hd[1] else {}))
-        got += record([{**m, "to": me, "host": h.get(m["from"])} for m in new if "receipt" not in m]) + [{**m, "to": me} for m in new if "receipt" in m]   # receipts: never saved (two can be identical)
+        got += record([{**m, "to": me, "host": h.get(m["from"])} for m in new if m.get("receipt") != "read"]) + [{**m, "to": me} for m in new if m.get("receipt") == "read"]   # receipts: never saved (two can be identical)
 
 
 def subject(text): return text.strip().splitlines()[0][:60]
@@ -267,7 +267,7 @@ def gui(hidden):
             except Exception: sys.excepthook(*sys.exc_info())
 
     def arrived(new, read):
-        new = [e for e in new if "receipt" not in e]; log.extend(new); active, mine = win.is_active(), own()
+        new = [e for e in new if e.get("receipt") != "read"]; log.extend(new); active, mine = win.is_active(), own()
         for e in log: key(e) in read and e.update(read=True)
         for e in new:
             if not (active and (e["to"], e["from"]) == (state["me"], state["sel"])): unread[(e["to"], e["from"])] += 1

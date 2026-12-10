@@ -84,6 +84,10 @@ late = sent("late one"); send("amy", "first", "x"); chat.telex("read", "amy"); r
 chat.room = lambda: [m for m in real() if len(calls) > 1 or m.get("receipt") != "read"] + [calls.append(1)][:0]   # the first snapshot misses the receipt
 got = chat.ingest(); chat.room = real
 check("a receipt that lands after the snapshot is still a receipt", [(e["subject"], e.get("receipt")) for e in got] + [chat.receipts(got) == {chat.key(late)}], [("first", None), ("late one", "read"), True])
+subprocess.run([str(chat.TELEX), "send", "--receipt", "amy", "founder", "asks back", "y"], check=True, capture_output=True)
+subprocess.run([str(chat.TELEX), "send", "--receipt", "founder", "amy", "typed in a terminal", "z"], check=True, capture_output=True)
+check("the tap saves a send that asks for a receipt", [e["subject"] for e in chat.tap()], ["asks back", "typed in a terminal"])
+chat.telex("read", "amy"); got = chat.ingest(); check("a receipt flips a send made outside the app", chat.receipts(got) and [e.get("read") for e in chat.history() if e["subject"] == "typed in a terminal"], [True])
 (tmp / "chat" / "history.jsonl").open("a").write('{"ts": "t", "peer": "old", "dir": "out", "body": "b"}\n')
 check("old entries count as founder's", chat.history()[-1]["from"] + ">" + chat.history()[-1]["to"], "founder>old")
 shutil.rmtree(tmp)
