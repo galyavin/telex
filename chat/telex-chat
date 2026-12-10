@@ -166,7 +166,6 @@ def gui(hidden):
     def show_msgs():
         while (row := mlist.get_first_child()) is not None: mlist.remove(row)
         t = threads.get(state["sel"])
-        title.set_title(state["sel"] or "telex chat")
         compose.set_sensitive(t is not None)
         for e in (t["msgs"] if t else []): mlist.append(bubble(e))
         GLib.idle_add(lambda: adj.set_value(adj.get_upper()) and False)
@@ -226,10 +225,10 @@ def gui(hidden):
         forget(peer); threads.pop(peer, None); state["sel"] = None if state["sel"] == peer else state["sel"]; show_threads(); show_msgs()
 
     app = Adw.Application(application_id="io.github.galyavin.TelexChat")
-    win = tlist = mlist = compose = title = adj = None
+    win = tlist = mlist = compose = adj = None
 
     def activate(_app):
-        nonlocal win, tlist, mlist, compose, title, adj
+        nonlocal win, tlist, mlist, compose, adj
         if win is None:
             win = Adw.ApplicationWindow(application=app, default_width=820, default_height=560, title="telex chat")
             win.connect("close-request", lambda w: (w.set_visible(False), True)[1])   # keeps running for mail
@@ -243,9 +242,8 @@ def gui(hidden):
             compose = Gtk.Entry(placeholder_text="Message", hexpand=True, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
             compose.connect("activate", do_send)
             main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); main.append(scroll); main.append(compose)
-            title = Adw.WindowTitle(title="telex chat"); bar = Adw.HeaderBar(title_widget=title)
             body = Gtk.Paned(start_child=side, end_child=main, position=230, shrink_start_child=False)
-            view = Adw.ToolbarView(content=body); view.add_top_bar(bar); win.set_content(view)
+            win.set_content(body)                # no header bar: the highlighted row already names the chat
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
             app.hold(); show_threads(); show_msgs(); GLib.timeout_add_seconds(1, tick); tick()
