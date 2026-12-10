@@ -75,7 +75,7 @@ def forget(me, peer):                  # delete one chat from history: temp file
 def ingest(me=ME, after_snapshot=lambda: None):   # read one own name's mail: snapshot lines match exactly, later ones are parsed from telex's output
     got = []
     while True:
-        rm = room(); snap = [m for m in rm if m["to"] == me]
+        rm = room(); snap, h = [m for m in rm if m["to"] == me], hosts(rm)
         if not snap: return got
         after_snapshot()
         out = telex("read", me); end = out.rfind(f"You are {me}. Reply:")
@@ -85,10 +85,10 @@ def ingest(me=ME, after_snapshot=lambda: None):   # read one own name's mail: sn
             if not text.startswith(block(m), pos): break
             new.append(m); pos += len(block(m))
         rest = text[pos:]; heads = list(HEAD.finditer(rest))
-        for i, h in enumerate(heads):
+        for i, hd in enumerate(heads):
             stop = heads[i + 1].start() if i + 1 < len(heads) else len(rest)
-            new.append({"ts": h[2], "from": h[1], "subject": h[3], "body": rest[h.end() + 1:stop][:-2]})
-        got += record([{"ts": m["ts"], "from": m["from"], "to": me, "subject": m["subject"], "body": m["body"], "host": hosts(rm).get(m["from"])} for m in new])
+            new.append({"ts": hd[2], "from": hd[1], "subject": hd[3], "body": rest[hd.end() + 1:stop][:-2]})
+        got += record([{"ts": m["ts"], "from": m["from"], "to": me, "subject": m["subject"], "body": m["body"], "host": h.get(m["from"])} for m in new])
 
 
 def send(me, peer, host, text):        # returns (telex's answer, ok); telex exits 0 on 'Not sent' too, so judge by its words
@@ -189,12 +189,12 @@ def gui(hidden):
         t, mine = threads().get(state["sel"]), state["me"] in own()
         compose.set_sensitive(t is not None and mine); compose.set_placeholder_text("Message" if mine else f"View only: {state['me']} is not one of your names")
         for e in (t["msgs"] if t else []): mlist.append(bubble(e))
-        GLib.idle_add(lambda: adj.set_value(adj.get_upper()) and False)
+        GLib.idle_add(lambda: adj.set_value(adj.get_upper()))
 
     def pick(_list, row):
         if row is None or row.peer == state["sel"]: return
         state["sel"] = row.peer; unread.pop((state["me"], row.peer), None)
-        show_msgs(); GLib.idle_add(lambda: show_threads() and False)
+        show_msgs(); GLib.idle_add(lambda: show_threads())
 
     def new_thread(entry):
         peer, _, host = entry.get_text().strip().lower().partition("@"); entry.set_text("")
@@ -224,7 +224,7 @@ def gui(hidden):
             e["answer"], e["ok"] = send(me, peer, host, text)
             e["ts"] = next((m["ts"] for m in reversed(room()) if (m["from"], m["to"], m["body"]) == (me, peer, text)), e["ts"])   # the room's copy: same key, saved once
             record([e]); pending.discard((me, peer, text))
-            GLib.idle_add(lambda: (show_msgs() if state["sel"] == peer else None) and False)
+            GLib.idle_add(lambda: state["sel"] == peer and show_msgs())
         threading.Thread(target=work, daemon=True).start()
 
     def scan(*_):                      # the room changed: tap it, then collect mail for every own name
@@ -242,7 +242,7 @@ def gui(hidden):
         for e in new:
             if not (active and (e["to"], e["from"]) == (state["me"], state["sel"])): unread[(e["to"], e["from"])] += 1
             if e["to"] in mine and not active: n = Gio.Notification.new(e["from"]); n.set_body(e["subject"] or e["body"][:80]); app.send_notification(None, n)
-        show_threads() if new else None
+        if new: show_threads()
         if any({e["from"], e["to"]} == {state["me"], state["sel"]} for e in new): show_msgs()
 
     def menu(_g, _n, _x, y):           # right-click a thread
