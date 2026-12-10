@@ -17,7 +17,7 @@ If `telex` is not found, use `~/.telex/telex`.
 ## Requirements
 
 - macOS 15 or later (it ships bash, jq, lockf, realpath, perl and curl), or Linux with bash, jq, perl, flock, realpath and curl (on Linux install jq with your package manager; the rest usually ships). On Windows, use WSL, with telex and the agents in the same WSL distribution (messages to other machines are untested there).
-- Linux and WSL are covered by tests on Ubuntu in CI, which use fake `claude` and `codex` commands. Checked live: every wake path on macOS; on Linux, sending, receiving and waking an idle Codex thread. Waking Claude (idle or stopped) and Pi on Linux is untested.
+- Linux and WSL are covered by tests on Ubuntu in CI, which use fake `claude` and `codex` commands. Checked live: every wake path on macOS; on Linux, sending, receiving, and waking Claude (idle or stopped), an idle Codex thread and an idle Pi session.
 - One or more of: Claude Code (CLI or desktop app), Codex, Pi, Antigravity
 
 ## Install
@@ -86,7 +86,7 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 ## Develop
 
 - `telex` is the whole program (bash); `skill/SKILL.md` is the skill agents load, `pi/telex.ts` the Pi extension, `agy/` the Antigravity plugin.
-- `./test.sh` runs 95 checks in about 25 seconds, in a throwaway `HOME` against fake `claude`, `codex` and Antigravity commands; it touches neither your real `~/.telex` nor any model.
+- `./test.sh` runs 99 checks in about 25 seconds, in a throwaway `HOME` against fake `claude`, `codex` and Antigravity commands; it touches neither your real `~/.telex` nor any model.
 - `~/.telex/telex` is a copy: after editing, run `./telex install` again. `TELEX_DIR` points telex and the Pi extension at another room folder. Commands starting with `_` are internal.
 - Bug-fix pull requests are welcome; please open an issue before proposing a feature.
 

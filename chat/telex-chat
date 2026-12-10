@@ -18,7 +18,7 @@ AGENT_VARS = ("CLAUDE", "PI_", "CODEX_", "ANTIGRAVITY_")
 HLOCK, KEYS = threading.Lock(), set()  # history appends (worker threads) vs. deleting a chat; KEYS: every message saved, so each is saved once
 
 
-def telex(*args):                      # core telex without agent ids, so `founder` never links to the agent whose shell started us
+def telex(*args):                      # core telex without agent ids, so our names never link to the agent whose shell started us
     env = {k: v for k, v in os.environ.items() if not k.startswith(AGENT_VARS)}
     r = subprocess.run([str(TELEX), *args], env=env, capture_output=True, text=True)
     return (r.stdout + r.stderr).strip()
