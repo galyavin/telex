@@ -87,6 +87,7 @@ def send(peer, host, text):
     """Send as founder; returns (telex's answer, ok). telex exits 0 on 'Not sent' too, so judge by its words."""
     to = f"{peer}@{host}" if host else peer
     ans = telex("send", ME, to, text.strip().splitlines()[0][:60], text)
+    if "(new name;" in ans: ans += " Nobody has this name yet; check the spelling."      # a typo looks like success otherwise
     return ans, ans.startswith("Sent to ")
 
 
@@ -147,7 +148,7 @@ def gui(hidden):
         note = e.get("answer") if e["dir"] == "out" else None
         small = Gtk.Label(label=f"{e['ts'][11:16]}  {note or ''}", wrap=True, xalign=1 if e["dir"] == "out" else 0,
                           css_classes=["dim-label", "caption"])
-        if e["dir"] == "out" and not e.get("ok", True): small.add_css_class("error")
+        if e["dir"] == "out": small.add_css_class("error" if not e.get("ok", True) else "warning" if "(new name;" in (note or "") else "dim-label")
         box.append(small)
         return box
 
