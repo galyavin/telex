@@ -127,7 +127,7 @@ remote() {                         # on/off: the OS runs `telex _recv` for each 
     launchctl bootout "gui/$UID/telex" 2>/dev/null; rm -f "$f"; [ "$1" = on ] || return 0
     mkdir -p "${f%/*}"; jq -n --arg t "$DIR/telex" --arg p "$PATH:/usr/sbin" --arg n "$PORT" '{Label:"telex", ProgramArguments:["/bin/bash",$t,"_recv"],
       EnvironmentVariables:{PATH:$p}, inetdCompatibility:{Wait:false}, Sockets:{L:{SockServiceName:$n,SockFamily:"IPv4"}}}' | plutil -convert xml1 -o "$f" -
-    for i in 1 2 3 4 5; do launchctl bootstrap "gui/$UID" "$f" 2>/dev/null && return; sleep 1; done; return 1    # bootout finishes late
+    launchctl enable "gui/$UID/telex"; for i in 1 2 3 4 5; do launchctl bootstrap "gui/$UID" "$f" 2>/dev/null && return; sleep 1; done; return 1    # enable: a stale disable blocks bootstrap; bootout finishes late
   else
     systemctl --user disable -q --now telex.socket 2>/dev/null; rm -f "$u/telex.socket" "$u/telex@.service"; [ "$1" = on ] || return 0
     mkdir -p "$u"; printf '[Socket]\nListenStream=0.0.0.0:%s\nAccept=yes\n[Install]\nWantedBy=sockets.target\n' "$PORT" > "$u/telex.socket"
