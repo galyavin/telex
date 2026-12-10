@@ -55,6 +55,10 @@ check("history is outside the telex folder", str(chat.HIST).startswith(str(tmp /
 os.environ["CLAUDE_CODE_SESSION_ID"] = "test-session"
 chat.telex("read", "founder")
 check("founder is never linked to the calling agent", any(m.get("body") == "claude:test-session" for m in chat.room()), False)
+before = chat.history(); gone = sorted({e["peer"] for e in before})[0]
+chat.forget(gone)
+check("deleting a chat drops its lines and only those", chat.history(), [e for e in before if e["peer"] != gone])
+check("deleting leaves no temp file", (tmp / "chat" / "history.tmp").exists(), False)
 shutil.rmtree(tmp)
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
