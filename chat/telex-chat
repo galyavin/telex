@@ -160,11 +160,11 @@ def gui(hidden):
             b.move_to(x(0), 0); b.line_to(x(12), 0); b.cubic_to(x(12), h * .6, x(14), h * .9, x(w), h); b.line_to(x(0), h); b.close()
             c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c)
 
-    class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 70%), hugging its side
+    class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 85%), hugging its side
         def __init__(self, out, *kids): super().__init__(margin_top=4, margin_bottom=4, margin_start=12, margin_end=12); self.out, self.kids = out, kids; [k.set_parent(self) for k in kids]
         def do_dispose(self): [k.unparent() for k in self.kids]
         def do_get_request_mode(self): return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
-        def fit(self, k, w): mn, nat = k.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]; return max(mn, min(nat, int(w * .7)))
+        def fit(self, k, w): mn, nat = k.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]; return max(mn, min(nat, int(w * .85)))
         def high(self, k, w): return k.measure(Gtk.Orientation.VERTICAL, self.fit(k, w) if w >= 0 else -1)[1]
         def do_measure(self, orient, size):
             if orient == Gtk.Orientation.HORIZONTAL: mn = max(k.measure(orient, -1)[0] for k in self.kids); return mn, mn, -1, -1
@@ -268,7 +268,7 @@ def gui(hidden):
             win = Adw.ApplicationWindow(application=app, default_width=820, default_height=560, title="telex chat")
             win.connect("close-request", lambda w: (w.set_visible(False), True)[1])   # keeps running for mail
             side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=80)
-            who = Gtk.MenuButton(label=f"You: {ME}", margin_top=8, margin_start=8, margin_end=8, popover=Gtk.Popover()); side.append(who)
+            who = Gtk.MenuButton(label=f"You: {ME}", margin_top=8, margin_start=8, margin_end=8, popover=Gtk.Popover(), css_classes=["who"]); side.append(who)
             pentry = Gtk.Entry(placeholder_text="Pick a name or type one"); pentry.connect("activate", lambda en: (be(en.get_text()), en.set_text("")))
             plist = Gtk.ListBox(); plist.connect("row-activated", lambda _l, r: be(r.who)); pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             pbox.append(pentry); pbox.append(Gtk.ScrolledWindow(child=plist, propagate_natural_height=True, max_content_height=320))
@@ -284,7 +284,7 @@ def gui(hidden):
             body = Gtk.Paned(start_child=side, end_child=main, position=230, shrink_start_child=False)
             win.set_content(body)                # no header bar: the highlighted row already names the chat
             state["in"] = "#3A3A3C" if Adw.StyleManager.get_default().get_dark() else "#E9E9EB"           # received: grey; sent: blue
-            css = Gtk.CssProvider(); css.load_from_string(f".bubble {{ border-radius: 18px; background-color: {state['in']}; }} .bubble.out {{ background-color: #0A84FF; color: white; }}")
+            css = Gtk.CssProvider(); css.load_from_string(f".bubble {{ border-radius: 18px; background-color: {state['in']}; }} .bubble.out {{ background-color: #0A84FF; color: white; }} .who > button {{ font-weight: normal; background-color: alpha(#0A84FF, .18); color: #5AA9FF; }}")
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
