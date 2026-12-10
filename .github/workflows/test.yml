@@ -16,3 +16,6 @@ jobs:
         if: runner.os == 'Linux'
         run: command -v jq || sudo apt-get install -y jq
       - run: ./test.sh
+      - name: telex-chat ingest (Linux)
+        if: runner.os == 'Linux'
+        run: python3 chat/test_ingest.py

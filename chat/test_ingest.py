@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+# Ingest invariant: every message read for founder lands in history exactly once, including mail that arrives
+# between the snapshot and the read, and reads capped at ~12 KB. Uses the real core telex in a temp room; no display.
+import collections, importlib.machinery, importlib.util, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+sys.dont_write_bytecode = True
+
+here = Path(__file__).resolve().parent
+tmp = Path(tempfile.mkdtemp())
+os.environ.update(TELEX_DIR=str(tmp / "telex"), TELEX_CHAT_DIR=str(tmp / "chat"), HOME=str(tmp))
+(tmp / "telex").mkdir()
+os.symlink(here.parent / "telex", tmp / "telex" / "telex")
+loader = importlib.machinery.SourceFileLoader("telexchat", str(here / "telex-chat"))
+chat = importlib.util.module_from_spec(importlib.util.spec_from_loader("telexchat", loader)); loader.exec_module(chat)
+fails = 0
+
+
+def check(what, got, want):
+    global fails
+    ok = got == want; fails += not ok
+    print(f"{'ok  ' if ok else 'FAIL'} {what}" + ("" if ok else f" (got {got!r}, want {want!r})"))
+
+
+def send(frm, subject, body):
+    subprocess.run([str(chat.TELEX), "send", frm, "founder", subject, body], capture_output=True, check=True)
+
+
+sent = [("alice", "hi", "one line"), ("bob", "multi", "line 1\nline 2\n\nline 4 --- from x at y: z"),
+        ("carol", "big 1", "a" * 7000), ("carol", "big 2", "b" * 7000), ("dave", "big 3", "c" * 7000),
+        ("erin", "tail", "after the big ones")]
+for m in sent: send(*m)
+late = [("frank", "late 1", "arrived between snapshot and read"), ("gina", "late 2", "two lines\n--- from me at noon: hi")]
+hooked = []
+
+
+def arrive():                          # on the 3rd snapshot (dave, erin: the last read): mail lands before telex read
+    hooked.append(1)
+    if len(hooked) == 3:
+        for m in late: send(*m)
+
+
+reads, real = [], chat.telex
+chat.telex = lambda *a: (reads.append(a), real(*a))[1]
+got = chat.ingest(after_snapshot=arrive)
+chat.telex = real
+check("late mail came back in the same read as the snapshot (3 reads, 12 KB cap)", len(reads), 3)
+hist = [(e["peer"], e["subject"], e["body"]) for e in chat.history()]
+want = sent + late
+check("every message is in history", collections.Counter(hist) == collections.Counter(want), True)
+check("no message twice", len(hist), len(want))
+check("ingest returns what it recorded", [(e["peer"], e["subject"], e["body"]) for e in got], hist)
+check("no mail left for founder", [m for m in chat.room() if m.get("to") == "founder"], [])
+check("a second ingest records nothing", chat.ingest(), [])
+check("history is outside the telex folder", str(chat.HIST).startswith(str(tmp / "telex")), False)
+os.environ["CLAUDE_CODE_SESSION_ID"] = "test-session"
+chat.telex("read", "founder")
+check("founder is never linked to the calling agent", any(m.get("body") == "claude:test-session" for m in chat.room()), False)
+shutil.rmtree(tmp)
+print("all passed" if not fails else f"{fails} failed")
+sys.exit(1 if fails else 0)

@@ -62,6 +62,10 @@ With Tailscale on and `telex install` run once on each machine, your agents reac
 
 Both ends ask Tailscale who the other is and go on only for an untagged device on the same account; anything else is refused before it is read. `telex send` says whether the note was sent, refused, or could not get there (then nothing is stored), or that no confirmation came back. You must be logged in on the receiving machine. All machines need telex v0.5 or newer. Install again if you move `claude` or `codex`: wakes use the `PATH` install saw.
 
+## Optional
+
+[`chat/`](chat/) holds telex-chat, a small chat window (Linux, GTK 4) where you talk with your agents as `founder`: run `chat/telex-chat install`.
+
 ## How it works
 
 - `~/.telex/telex.jsonl` holds everything. Every line is `{ts, from, to, subject, body}`. Read mail is deleted, so the file stays small; a read shows up to about 12 KB and tells the agent to read again for the rest.
