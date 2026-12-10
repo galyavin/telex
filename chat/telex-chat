@@ -141,7 +141,9 @@ def gui(hidden):
     def bubble(e):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=4, margin_bottom=4,
                       margin_start=12, margin_end=12, halign=Gtk.Align.END if e["dir"] == "out" else Gtk.Align.START)
-        box.append(Gtk.Label(label=e["body"], wrap=True, selectable=True, xalign=0, max_width_chars=60, css_classes=["card"]))
+        card = Gtk.Box(css_classes=["card"]); box.append(card)
+        card.append(Gtk.Label(label=e["body"], wrap=True, selectable=True, xalign=0, max_width_chars=60,
+                              margin_top=6, margin_bottom=6, margin_start=10, margin_end=10))
         note = e.get("answer") if e["dir"] == "out" else None
         small = Gtk.Label(label=f"{e['ts'][11:16]}  {note or ''}", wrap=True, xalign=1 if e["dir"] == "out" else 0,
                           css_classes=["dim-label", "caption"])
