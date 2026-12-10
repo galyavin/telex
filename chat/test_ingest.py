@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Ingest invariant: every message read for founder lands in history exactly once, including mail that arrives
+# Ingest invariant: every message read for founder lands in history exactly once (tap: every room line, once, unread), including mail that arrives
 # between the snapshot and the read, and reads capped at ~12 KB. Uses the real core telex in a temp room; no display.
 import collections, importlib.machinery, importlib.util, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -44,21 +44,31 @@ chat.telex = lambda *a: (reads.append(a), real(*a))[1]
 got = chat.ingest(after_snapshot=arrive)
 chat.telex = real
 check("late mail came back in the same read as the snapshot (3 reads, 12 KB cap)", len(reads), 3)
-hist = [(e["peer"], e["subject"], e["body"]) for e in chat.history()]
+hist = [(e["from"], e["subject"], e["body"]) for e in chat.history()]
 want = sent + late
 check("every message is in history", collections.Counter(hist) == collections.Counter(want), True)
 check("no message twice", len(hist), len(want))
-check("ingest returns what it recorded", [(e["peer"], e["subject"], e["body"]) for e in got], hist)
+check("ingest returns what it recorded", [(e["from"], e["subject"], e["body"]) for e in got], hist)
 check("no mail left for founder", [m for m in chat.room() if m.get("to") == "founder"], [])
 check("a second ingest records nothing", chat.ingest(), [])
 check("history is outside the telex folder", str(chat.HIST).startswith(str(tmp / "telex")), False)
 os.environ["CLAUDE_CODE_SESSION_ID"] = "test-session"
 chat.telex("read", "founder")
 check("founder is never linked to the calling agent", any(m.get("body") == "claude:test-session" for m in chat.room()), False)
-before = chat.history(); gone = sorted({e["peer"] for e in before})[0]
-chat.forget(gone)
-check("deleting a chat drops its lines and only those", chat.history(), [e for e in before if e["peer"] != gone])
+before = chat.history(); gone = sorted({e["from"] for e in before})[0]
+chat.forget("founder", gone)
+check("deleting a chat drops its lines and only those", chat.history(), [e for e in before if e["from"] != gone])
 check("deleting leaves no temp file", (tmp / "chat" / "history.tmp").exists(), False)
+for i in range(20): subprocess.run([str(chat.TELEX), "send", "ceo", "pi-x", f"s{i}", f"body {i}"], capture_output=True, check=True)
+check("the tap copies mail for any name", len(chat.tap()), 20)
+check("the tap leaves that mail unread", len([m for m in chat.room() if m["to"] == "pi-x"]), 20)
+check("tapping again saves nothing", chat.tap(), [])
+send("zed", "both", "tapped, then read")
+chat.tap(); n = len(chat.history()); chat.ingest()
+check("mail the tap saved is not saved again when read", len(chat.history()), n)
+chat.KEYS.clear(); check("after a restart a rescan saves nothing", chat.tap(), [])
+(tmp / "chat" / "history.jsonl").open("a").write('{"ts": "t", "peer": "old", "dir": "out", "body": "b"}\n')
+check("old entries count as founder's", chat.history()[-1]["from"] + ">" + chat.history()[-1]["to"], "founder>old")
 shutil.rmtree(tmp)
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)

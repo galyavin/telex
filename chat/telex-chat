@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # telex-chat: a small chat window for the founder, one thread per agent, on top of telex (Linux, GTK 4).
 # It only runs `telex send` and `telex read` and reads files: no model calls. Core telex never depends on it.
-import json, os, re, shutil, subprocess, sys, threading, time
+import collections, json, os, re, shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 ME = "founder"
@@ -9,11 +9,11 @@ HOME = Path.home()
 TDIR = Path(os.environ.get("TELEX_DIR", HOME / ".telex"))
 TELEX, ROOM = TDIR / "telex", TDIR / "telex.jsonl"
 SHARE = Path(os.environ.get("TELEX_CHAT_DIR", HOME / ".local/share/telex-chat"))
-HIST = SHARE / "history.jsonl"
+HIST, NAMES = SHARE / "history.jsonl", SHARE / "names"   # NAMES: own names this app created (founder is always one)
+NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 HEAD = re.compile(r"^--- from ([A-Za-z0-9][A-Za-z0-9_.-]{0,31}) at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ): (.*)$", re.M)
-TRAILER = f"You are {ME}. Reply:"
 AGENT_VARS = ("CLAUDE", "PI_", "CODEX_", "ANTIGRAVITY_")
-HLOCK = threading.Lock()               # history appends (worker threads) vs. deleting a chat
+HLOCK, KEYS = threading.Lock(), set()  # history appends (worker threads) vs. deleting a chat; KEYS: every message saved, so each is saved once
 
 
 def telex(*args):                      # core telex without agent ids, so `founder` never links to the agent whose shell started us
@@ -32,62 +32,68 @@ def jsonl(path):                       # lenient, like telex: bad lines are skip
     return [m for m in out if isinstance(m, dict)]
 
 
-def room(): return jsonl(ROOM)
-def history(): return jsonl(HIST)
+def room(): return [m for m in jsonl(ROOM) if all(isinstance(m.get(k), str) for k in ("ts", "from", "to", "subject", "body"))]
 def now(): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def key(e): return e["ts"], e["from"], e["to"], e["body"]
+def own(): return [ME] + (NAMES.read_text().split() if NAMES.exists() else [])
+def seen(): return {n for e in room() + history() for n in (e["from"], e["to"])} - {"telex"}
 
 
-def host_of(name):                     # the machine a remote agent wrote from (telex links it as ts:<ip>), else None
-    links = [m.get("body", "") for m in room() if m.get("to") == "telex" and m.get("subject") == "join" and m.get("from") == name]
-    return links[-1][3:] if links and links[-1].startswith("ts:") else None
+def history():                         # entries saved before names existed have peer/dir only: they are founder's
+    for e in (out := jsonl(HIST)):
+        if "from" not in e: e["from"], e["to"] = (ME, e["peer"]) if e.get("dir") == "out" else (e["peer"], ME)
+    return out
+
+
+def hosts(rm):                         # name -> the machine a remote agent wrote from (telex links it as ts:<ip>); the last link wins
+    return {m["from"]: m["body"][3:] if m["body"].startswith("ts:") else None for m in rm if m["to"] == "telex" and m["subject"] == "join"}
 
 
 def block(m):                          # exactly how `telex read` prints one message
     return f"--- from {m['from']} at {m['ts']}: {m['subject']}\n{m['body']}\n\n"
 
 
-def record(entries):
-    SHARE.mkdir(parents=True, exist_ok=True)
+def record(entries):                   # saves the ones not saved before (key: ts+from+to+body); returns them
+    SHARE.mkdir(parents=True, exist_ok=True); new = []
     with HLOCK, open(HIST, "a") as f:
-        for e in entries: f.write(json.dumps(e) + "\n")
+        if not KEYS: KEYS.update(map(key, history())); KEYS.add(None)
+        for e in entries:
+            if key(e) not in KEYS: KEYS.add(key(e)); new.append(e); f.write(json.dumps(e) + "\n")
         f.flush(); os.fsync(f.fileno())
+    return new
 
 
-def forget(peer):                      # delete one chat from history: temp file + rename, so a crash leaves the old or the new file
-    with HLOCK:
-        tmp = HIST.with_name("history.tmp"); tmp.write_text("".join(json.dumps(e) + "\n" for e in history() if e.get("peer") != peer)); os.replace(tmp, HIST)
+def tap(skip=()):                      # copy every room line into history, for any recipient; reading nothing, so agents still get their mail
+    rm = room(); h = hosts(rm)
+    return record([{**m, "host": h.get(m["from"])} for m in rm if m["to"] != "telex" and (m["from"], m["to"], m["body"]) not in skip])
 
 
-def ingest(after_snapshot=lambda: None):
-    """Move mail for founder into history. Every message `telex read` prints (and so deletes) lands there once:
-    the ones in our snapshot are matched exactly; any that arrived after it are parsed from telex's own output."""
+def forget(me, peer):                  # delete one chat from history: temp file + rename, so a crash leaves the old or the new file
+    with HLOCK: tmp = HIST.with_name("history.tmp"); tmp.write_text("".join(json.dumps(e) + "\n" for e in history() if {e["from"], e["to"]} != {me, peer})); os.replace(tmp, HIST)
+
+
+def ingest(me=ME, after_snapshot=lambda: None):   # read one own name's mail: snapshot lines match exactly, later ones are parsed from telex's output
     got = []
     while True:
-        snap = [m for m in room() if m.get("to") == ME]
+        rm = room(); snap = [m for m in rm if m["to"] == me]
         if not snap: return got
         after_snapshot()
-        out = telex("read", ME)
-        if out.startswith("No unread mail"): return got
-        end = out.rfind(TRAILER)
-        if end < 0: return got         # not a read (an error): leave the mail where it is
+        out = telex("read", me); end = out.rfind(f"You are {me}. Reply:")
+        if end < 0: return got         # no mail, or not a read (an error): leave the mail where it is
         text, pos, new = out[:end], 0, []
         for m in snap:
             if not text.startswith(block(m), pos): break
             new.append(m); pos += len(block(m))
-        rest = text[pos:]
-        heads = list(HEAD.finditer(rest))
+        rest = text[pos:]; heads = list(HEAD.finditer(rest))
         for i, h in enumerate(heads):
             stop = heads[i + 1].start() if i + 1 < len(heads) else len(rest)
             new.append({"ts": h[2], "from": h[1], "subject": h[3], "body": rest[h.end() + 1:stop][:-2]})
-        entries = [{"ts": m["ts"], "peer": m["from"], "dir": "in", "subject": m["subject"], "body": m["body"],
-                    "host": host_of(m["from"])} for m in new]
-        record(entries)
-        got += entries
+        got += record([{"ts": m["ts"], "from": m["from"], "to": me, "subject": m["subject"], "body": m["body"], "host": hosts(rm).get(m["from"])} for m in new])
 
 
-def send(peer, host, text):            # returns (telex's answer, ok); telex exits 0 on 'Not sent' too, so judge by its words
+def send(me, peer, host, text):        # returns (telex's answer, ok); telex exits 0 on 'Not sent' too, so judge by its words
     to = f"{peer}@{host}" if host else peer
-    ans = telex("send", ME, to, text.strip().splitlines()[0][:60], text)
+    ans = telex("send", me, to, text.strip().splitlines()[0][:60], text)
     if "(new name;" in ans: ans += " Nobody has this name yet; check the spelling."      # a typo looks like success otherwise
     return ans, ans.startswith("Sent to ")
 
@@ -126,21 +132,20 @@ def gui(hidden):
     import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, Gio, GLib, Gsk, Gtk
 
-    threads = {}                       # peer -> {"host", "msgs", "unread", "last"}
-    state = {"sel": None, "stamp": None, "first": True}
-    busy = threading.Lock()
+    log, made, unread = history(), {}, collections.Counter()   # all saved messages; (me, peer) -> chats started here, unread count
+    state = {"me": ME, "sel": None, "first": True, "again": False}
+    busy, pending = threading.Lock(), set()   # pending: (from, to, body) of sends in flight; the tap leaves them to do_send
 
-    def thread(peer, host=None):
-        t = threads.setdefault(peer, {"host": None, "msgs": [], "unread": 0, "last": ""}); t["host"] = t["host"] or host; return t
-
-    def add(e, seen=True):
-        t = thread(e["peer"], e.get("host")); t["msgs"].append(e); t["last"] = max(t["last"], e["ts"])
-        if not seen and e["peer"] != state["sel"]: t["unread"] += 1
-
-    for e in history(): add(e)
+    def threads():                     # peer -> {"host", "msgs", "last"}: the chats of the name shown
+        me = state["me"]; ts = {peer: {**v, "msgs": []} for (m, peer), v in made.items() if m == me}
+        for e in log:
+            if me not in (e["from"], e["to"]): continue
+            t = ts.setdefault(e["to"] if e["from"] == me else e["from"], {"host": None, "msgs": [], "last": ""})
+            t["host"] = t["host"] or e.get("host"); t["msgs"].append(e); t["last"] = max(t["last"], e["ts"])
+        return ts
 
     def bubble(e):                     # one message: bubble with a tail, status line under it
-        out = e["dir"] == "out"; card = Gtk.Box(css_classes=["bubble", "out" if out else "in"], margin_end=6 if out else 0, margin_start=0 if out else 6)
+        out = e["from"] == state["me"]; card = Gtk.Box(css_classes=["bubble", "out" if out else "in"], margin_end=6 if out else 0, margin_start=0 if out else 6)
         card.append(Gtk.Label(label=e["body"], wrap=True, wrap_mode=2, selectable=True, xalign=0, hexpand=True,   # 2 = WORD_CHAR
                               margin_top=7, margin_bottom=7, margin_start=12, margin_end=12))
         ov = Gtk.Overlay(child=card); ov.add_overlay(Tail(out)); note = e.get("answer") if out else None
@@ -171,61 +176,74 @@ def gui(hidden):
 
     def show_threads():
         while (row := tlist.get_first_child()) is not None: tlist.remove(row)
-        for peer, t in sorted(threads.items(), key=lambda kv: kv[1]["last"], reverse=True):
-            name = f"{peer}@{t['host']}" if t["host"] else peer
-            lab = Gtk.Label(label=f"{name}  ({t['unread']})" if t["unread"] else name, xalign=0, ellipsize=3,   # 3 = END
+        for peer, t in sorted(threads().items(), key=lambda kv: kv[1]["last"], reverse=True):
+            name, n = f"{peer}@{t['host']}" if t["host"] else peer, unread[(state["me"], peer)]
+            lab = Gtk.Label(label=f"{name}  ({n})" if n else name, xalign=0, ellipsize=3,   # 3 = END
                             margin_top=8, margin_bottom=8, margin_start=10, margin_end=6)
-            if t["unread"]: lab.add_css_class("heading")
+            if n: lab.add_css_class("heading")
             row = Gtk.ListBoxRow(child=lab); row.peer = peer; tlist.append(row)
             if peer == state["sel"]: tlist.select_row(row)
 
     def show_msgs():
         while (row := mlist.get_first_child()) is not None: mlist.remove(row)
-        t = threads.get(state["sel"])
-        compose.set_sensitive(t is not None)
+        t, mine = threads().get(state["sel"]), state["me"] in own()
+        compose.set_sensitive(t is not None and mine); compose.set_placeholder_text("Message" if mine else f"View only: {state['me']} is not one of your names")
         for e in (t["msgs"] if t else []): mlist.append(bubble(e))
         GLib.idle_add(lambda: adj.set_value(adj.get_upper()) and False)
 
     def pick(_list, row):
         if row is None or row.peer == state["sel"]: return
-        state["sel"] = row.peer; threads[row.peer]["unread"] = 0
+        state["sel"] = row.peer; unread.pop((state["me"], row.peer), None)
         show_msgs(); GLib.idle_add(lambda: show_threads() and False)
 
     def new_thread(entry):
         peer, _, host = entry.get_text().strip().lower().partition("@"); entry.set_text("")
         if not peer: return
-        t = thread(peer); t["host"] = host or t["host"]; t["last"] = t["last"] or now()
+        made[(state["me"], peer)] = {"host": host or None, "last": now()}
         state["sel"] = peer; show_threads(); show_msgs(); compose.grab_focus()
 
+    def names():                       # the picker: own names first, then every other name seen, each with its unread count
+        while (row := plist.get_first_child()) is not None: plist.remove(row)
+        mine = own()
+        for n in mine + sorted(seen() - set(mine)):
+            k = sum(v for (m, _), v in unread.items() if m == n); label = n + (f"  ({k})" if k else "") + ("" if n in mine else "  · view only")
+            row = Gtk.ListBoxRow(child=Gtk.Label(label=label, xalign=0, margin_top=6, margin_bottom=6, margin_start=6)); row.who = n; plist.append(row)
+
+    def be(name):                      # show one name's chats; a name never seen in the room or history becomes one of yours
+        if not NAME.fullmatch(name := name.strip().lower()) or name == "telex": return
+        if name not in own() and name not in seen(): SHARE.mkdir(parents=True, exist_ok=True); NAMES.open("a").write(name + "\n")
+        state["me"], state["sel"] = name, None; who.set_label(f"You: {name}"); who.popdown(); show_threads(); show_msgs()
+
     def do_send(_w):
-        text, peer = compose.get_text(), state["sel"]
-        if not text.strip() or peer is None: return
-        compose.set_text(""); host = threads[peer]["host"]
-        e = {"ts": now(), "peer": peer, "dir": "out", "body": text, "host": host, "answer": "sending…"}
-        add(e); show_msgs(); show_threads()
+        text, peer, me = compose.get_text(), state["sel"], state["me"]
+        if not text.strip() or peer is None or me not in own(): return
+        compose.set_text(""); host = threads()[peer]["host"]
+        e = {"ts": now(), "from": me, "to": peer, "body": text, "host": host, "answer": "sending…"}
+        log.append(e); pending.add((me, peer, text)); show_msgs(); show_threads()
         def work():
-            e["answer"], e["ok"] = send(peer, host, text); record([e])
+            e["answer"], e["ok"] = send(me, peer, host, text)
+            e["ts"] = next((m["ts"] for m in reversed(room()) if (m["from"], m["to"], m["body"]) == (me, peer, text)), e["ts"])   # the room's copy: same key, saved once
+            record([e]); pending.discard((me, peer, text))
             GLib.idle_add(lambda: (show_msgs() if state["sel"] == peer else None) and False)
         threading.Thread(target=work, daemon=True).start()
 
-    def tick():
-        try: st = ROOM.stat(); stamp = (st.st_size, st.st_mtime_ns)
-        except FileNotFoundError: stamp = None
-        if stamp != state["stamp"] and busy.acquire(blocking=False):
-            state["stamp"] = stamp
-            def work():
-                try: new = ingest()
-                finally: busy.release()
-                if new: GLib.idle_add(lambda: arrived(new) and False)
-            threading.Thread(target=work, daemon=True).start()
-        return True
+    def scan(*_):                      # the room changed: tap it, then collect mail for every own name
+        state["again"] = True
+        if not busy.acquire(blocking=False): return
+        def work(new=[]):
+            try:
+                while state["again"]: state["again"] = False; new += tap(pending) + [e for n in own() for e in ingest(n)]
+            finally: busy.release()
+            GLib.idle_add(lambda: (arrived(new), state["again"] and scan()) and False)
+        threading.Thread(target=work, daemon=True).start()
 
     def arrived(new):
-        for e in new: add(e, seen=win.is_active())
-        show_threads()
-        if any(e["peer"] == state["sel"] for e in new): show_msgs()
-        for e in (new if not win.is_active() else []):
-            n = Gio.Notification.new(e["peer"]); n.set_body(e["subject"] or e["body"][:80]); app.send_notification(None, n)
+        log.extend(new); active, mine = win.is_active(), own()
+        for e in new:
+            if not (active and (e["to"], e["from"]) == (state["me"], state["sel"])): unread[(e["to"], e["from"])] += 1
+            if e["to"] in mine and not active: n = Gio.Notification.new(e["from"]); n.set_body(e["subject"] or e["body"][:80]); app.send_notification(None, n)
+        show_threads() if new else None
+        if any({e["from"], e["to"]} == {state["me"], state["sel"]} for e in new): show_msgs()
 
     def menu(_g, _n, _x, y):           # right-click a thread
         if (row := tlist.get_row_at_y(int(y))) is None: return
@@ -237,18 +255,24 @@ def gui(hidden):
         d.add_response("no", "Cancel"); d.add_response("yes", "Delete"); d.set_response_appearance("yes", Adw.ResponseAppearance.DESTRUCTIVE)
         d.connect("response", lambda _d, r: r == "yes" and delete(peer)); d.present(win)
 
-    def delete(peer):                  # later mail from that agent starts a fresh thread
-        forget(peer); threads.pop(peer, None); state["sel"] = None if state["sel"] == peer else state["sel"]; show_threads(); show_msgs()
+    def delete(peer):                  # later mail in that chat starts a fresh thread
+        me = state["me"]; forget(me, peer); log[:] = [e for e in log if {e["from"], e["to"]} != {me, peer}]; made.pop((me, peer), None); unread.pop((me, peer), None)
+        state["sel"] = None if state["sel"] == peer else state["sel"]; show_threads(); show_msgs()
 
     app = Adw.Application(application_id="io.github.galyavin.TelexChat")
-    win = tlist = mlist = compose = adj = None
+    win = tlist = mlist = compose = adj = who = plist = None
 
     def activate(_app):
-        nonlocal win, tlist, mlist, compose, adj
+        nonlocal win, tlist, mlist, compose, adj, who, plist
         if win is None:
             win = Adw.ApplicationWindow(application=app, default_width=820, default_height=560, title="telex chat")
             win.connect("close-request", lambda w: (w.set_visible(False), True)[1])   # keeps running for mail
             side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=80)
+            who = Gtk.MenuButton(label=f"You: {ME}", margin_top=8, margin_start=8, margin_end=8, popover=Gtk.Popover()); side.append(who)
+            pentry = Gtk.Entry(placeholder_text="Pick a name or type one"); pentry.connect("activate", lambda en: (be(en.get_text()), en.set_text("")))
+            plist = Gtk.ListBox(); plist.connect("row-activated", lambda _l, r: be(r.who)); pbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            pbox.append(pentry); pbox.append(Gtk.ScrolledWindow(child=plist, propagate_natural_height=True, max_content_height=320))
+            who.get_popover().set_child(pbox); who.get_popover().connect("show", lambda _p: names())
             start = Gtk.Entry(placeholder_text="New chat: name or name@host", margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
             start.connect("activate", new_thread); side.append(start)
             tlist = Gtk.ListBox(); tlist.connect("row-selected", pick); side.append(Gtk.ScrolledWindow(child=tlist, vexpand=True))
@@ -264,7 +288,8 @@ def gui(hidden):
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
-            app.hold(); show_threads(); show_msgs(); GLib.timeout_add_seconds(1, tick); tick()
+            state["mon"] = Gio.File.new_for_path(str(ROOM)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None); state["mon"].connect("changed", scan)
+            app.hold(); show_threads(); show_msgs(); scan()   # no polling: the room is watched
         if not (hidden and state["first"]): win.present()
         state["first"] = False
 
