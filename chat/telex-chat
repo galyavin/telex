@@ -114,7 +114,7 @@ CSS = """.bubble { border-radius: 18px; background-color: $IN; } .bubble.out { b
 .side { background-color: mix(@window_bg_color, black, .14); } .you { font-size: 12px; opacity: .55; } .who > button { font-size: 15px; font-weight: 500; padding: 2px 6px; }
 .newchat, .composer { border: none; box-shadow: none; background-color: alpha(currentColor, .07); } .newchat { min-height: 32px; border-radius: 8px; }
 .composer { min-height: 40px; border-radius: 20px; padding: 0 14px; } .count { background-color: #0A84FF; color: white; border-radius: 9px; padding: 0 7px; font-size: 12px; }
-.ticks { font-size: 11px; letter-spacing: -3px; color: alpha(white, .7); }"""
+.ticks { font-size: 11px; letter-spacing: -10px; color: alpha(white, .7); }"""
 
 
 def install():
