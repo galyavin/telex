@@ -77,20 +77,8 @@ def tap(skip=()):                      # copy every room line into history, for 
     return record([{**m, "host": h.get(m["from"])} for m in rm if m["to"] != "telex" and (m["from"], m["to"], m["body"]) not in skip])
 
 
-def rewrite(es):                       # under HLOCK: temp file + rename, so a crash leaves the old or the new file
-    tmp = HIST.with_name("history.tmp"); tmp.write_text("".join(json.dumps(e) + "\n" for e in es)); os.replace(tmp, HIST)
-
-
-def forget(me, peer):                  # delete one chat from history
-    with HLOCK: rewrite([e for e in history() if {e["from"], e["to"]} != {me, peer}])
-
-
-def mark_read():                       # a local line that left the room was taken by `telex read`: flag it read in history; returns their keys
-    with HLOCK:                        # history first, then the room: anything saved was already in the room when this looks
-        es = history(); rm = room(); there, h = set(map(key, rm)), hosts(rm)
-        new = {key(e) for e in es if e.get("ok", True) and not e.get("read") and key(e) not in there and not (h.get(e["to"]) or "answer" in e and e.get("host"))}
-        if new: [e.update(read=True) for e in es if key(e) in new]; rewrite(es)
-    return new
+def forget(me, peer):                  # delete one chat from history: temp file + rename, so a crash leaves the old or the new file
+    with HLOCK: tmp = HIST.with_name("history.tmp"); tmp.write_text("".join(json.dumps(e) + "\n" for e in history() if {e["from"], e["to"]} != {me, peer})); os.replace(tmp, HIST)
 
 
 def ingest(me=ME):   # read one own name's mail: snapshot lines match exactly, later ones are parsed from telex's output
@@ -167,12 +155,12 @@ def gui(hidden):
             t["host"] = t["host"] or e.get("host"); t["msgs"].append(e); t["last"] = max(t["last"], e["ts"])
         return ts
 
-    def bubble(e, top):                # one message with its tail; sent: ticks (accepted, read), and telex's words when it failed or warned
+    def bubble(e, top, answered):      # one message with its tail; sent: ticks (accepted, answered), and telex's words when it failed or warned
         out = e["from"] == state["me"]; card = Gtk.Box(css_classes=["bubble", "out" if out else "in"], margin_end=6 if out else 0, margin_start=0 if out else 6)
         card.append(Gtk.Label(label=e["body"], wrap=True, wrap_mode=2, selectable=True, xalign=0, hexpand=True,   # 2 = WORD_CHAR
                               margin_top=8, margin_bottom=8, margin_start=12, margin_end=12))
         ov = Gtk.Overlay(child=card); ov.add_overlay(Tail(out)); note, ok = e.get("answer") or "", e.get("ok", True)
-        if out and ok and note != "sending…": card.append(Gtk.Label(label="✓✓" if e.get("read") else "✓", css_classes=["ticks"], valign=Gtk.Align.END, margin_bottom=6, margin_end=10))
+        if out and ok and note != "sending…": card.append(Gtk.Label(label="✓✓" if answered else "✓", tooltip_text="Answered" if answered else "Delivered", css_classes=["ticks"], valign=Gtk.Align.END, margin_bottom=6, margin_end=10))
         if not (out and note and (not ok or "(new name;" in note)): return Row(out, top, ov)
         return Row(out, top, ov, Gtk.Label(label=note, wrap=True, xalign=1, css_classes=["meta", "error" if not ok else "warning" if "(new name;" in note else "dim-label"]))
 
@@ -214,12 +202,12 @@ def gui(hidden):
         clear(mlist)
         t, mine = threads().get(state["sel"]), state["me"] in own()
         compose.set_sensitive(t is not None and mine); compose.set_placeholder_text(f"Message {state['sel'] or ''}" if mine else f"View only: {state['me']} is not one of your names")
-        msgs = t["msgs"] if t else []; ws = [when(e["ts"]) for e in msgs]; side = [e["from"] == state["me"] for e in msgs]
+        msgs = t["msgs"] if t else []; ws = [when(e["ts"]) for e in msgs]; side = [e["from"] == state["me"] for e in msgs]; reply = max((e["ts"] for e, s in zip(msgs, side) if not s), default="")   # the peer's last message
         gap = [bool(w) and (i == 0 or not ws[i - 1] or (w[0] - ws[i - 1][0]).total_seconds() > 600) for i, w in enumerate(ws)]   # a time separator first
         new = [i == 0 or gap[i] or side[i] != side[i - 1] for i in range(len(msgs))]   # a new group starts here
         for i, e in enumerate(msgs):
             if gap[i]: mlist.append(Gtk.Label(label=ws[i][1], css_classes=["meta", "dim-label"], margin_top=12))
-            mlist.append(bubble(e, 12 if new[i] else 2))
+            mlist.append(bubble(e, 12 if new[i] else 2, e["ts"] < reply))
         GLib.idle_add(lambda: adj.set_value(adj.get_upper()))
 
     def pick(_list, row):
@@ -261,17 +249,16 @@ def gui(hidden):
     def worker():                      # one thread: each time the room changes, tap it, then collect mail for every own name
         while wake.wait():
             wake.clear()
-            try: GLib.idle_add(arrived, tap(pending) + [e for n in own() for e in ingest(n)], mark_read())
+            try: GLib.idle_add(arrived, tap(pending) + [e for n in own() for e in ingest(n)])
             except Exception: sys.excepthook(*sys.exc_info())
 
-    def arrived(new, read):
+    def arrived(new):
         log.extend(new); active, mine = win.is_active(), own()
-        for e in log: key(e) in read and e.update(read=True)
         for e in new:
             if not (active and (e["to"], e["from"]) == (state["me"], state["sel"])): unread[(e["to"], e["from"])] += 1
             if e["to"] in mine and not active: n = Gio.Notification.new(e["from"]); n.set_body(e["subject"] or e["body"][:80]); app.send_notification(None, n)
         if new: show_threads()
-        if any({e["from"], e["to"]} == {state["me"], state["sel"]} for e in new) or any({k[1], k[2]} == {state["me"], state["sel"]} for k in read): show_msgs()
+        if any({e["from"], e["to"]} == {state["me"], state["sel"]} for e in new): show_msgs()
 
     def menu(_g, _n, _x, y):           # right-click a thread
         if (row := tlist.get_row_at_y(int(y))) is None: return
