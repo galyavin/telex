@@ -199,7 +199,7 @@ def gui(hidden):
     def new_thread(entry):
         peer, _, host = entry.get_text().strip().lower().partition("@"); entry.set_text("")
         if not peer: return
-        made[(state["me"], peer)] = {"host": host or None, "last": now()}
+        made[(state["me"], peer)] = {"host": host or None, "last": now()}; unread.pop((state["me"], peer), None)
         state["sel"] = peer; show_threads(); show_msgs(); compose.grab_focus()
 
     def names():                       # the picker: own names first, then every other name seen, each with its unread count
