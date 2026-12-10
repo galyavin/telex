@@ -10,6 +10,8 @@ TDIR = Path(os.environ.get("TELEX_DIR", HOME / ".telex"))
 TELEX, ROOM = TDIR / "telex", TDIR / "telex.jsonl"
 SHARE = Path(os.environ.get("TELEX_CHAT_DIR", HOME / ".local/share/telex-chat"))
 HIST, NAMES = SHARE / "history.jsonl", SHARE / "names"   # NAMES: own names this app created (founder is always one)
+EXE, LINK = SHARE / "telex-chat", HOME / ".local/bin/telex-chat"
+ENTRIES = {HOME / ".local/share/applications/telex-chat.desktop": "", HOME / ".config/autostart/telex-chat.desktop": " --hidden"}
 NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
 HEAD = re.compile(r"^--- from ([A-Za-z0-9][A-Za-z0-9_.-]{0,31}) at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ): (.*)$", re.M)
 AGENT_VARS = ("CLAUDE", "PI_", "CODEX_", "ANTIGRAVITY_")
@@ -54,12 +56,14 @@ def block(m):                          # exactly how `telex read` prints one mes
 
 
 def record(entries):                   # saves the ones not saved before (key: ts+from+to+body); returns them
-    SHARE.mkdir(parents=True, exist_ok=True); new = []
-    with HLOCK, open(HIST, "a") as f:
+    new = []
+    with HLOCK:
         if not KEYS: KEYS.update(map(key, history())); KEYS.add(None)
         for e in entries:
-            if key(e) not in KEYS: KEYS.add(key(e)); new.append(e); f.write(json.dumps(e) + "\n")
-        f.flush(); os.fsync(f.fileno())
+            if key(e) not in KEYS: KEYS.add(key(e)); new.append(e)
+        if new:                        # the file changes only when a message is saved
+            SHARE.mkdir(parents=True, exist_ok=True)
+            with open(HIST, "a") as f: f.write("".join(json.dumps(e) + "\n" for e in new)); f.flush(); os.fsync(f.fileno())
     return new
 
 
@@ -72,12 +76,11 @@ def forget(me, peer):                  # delete one chat from history: temp file
     with HLOCK: tmp = HIST.with_name("history.tmp"); tmp.write_text("".join(json.dumps(e) + "\n" for e in history() if {e["from"], e["to"]} != {me, peer})); os.replace(tmp, HIST)
 
 
-def ingest(me=ME, after_snapshot=lambda: None):   # read one own name's mail: snapshot lines match exactly, later ones are parsed from telex's output
+def ingest(me=ME):   # read one own name's mail: snapshot lines match exactly, later ones are parsed from telex's output
     got = []
     while True:
         rm = room(); snap, h = [m for m in rm if m["to"] == me], hosts(rm)
         if not snap: return got
-        after_snapshot()
         out = telex("read", me); end = out.rfind(f"You are {me}. Reply:")
         if end < 0: return got         # no mail, or not a read (an error): leave the mail where it is
         text, pos, new = out[:end], 0, []
@@ -88,7 +91,7 @@ def ingest(me=ME, after_snapshot=lambda: None):   # read one own name's mail: sn
         for i, hd in enumerate(heads):
             stop = heads[i + 1].start() if i + 1 < len(heads) else len(rest)
             new.append({"ts": hd[2], "from": hd[1], "subject": hd[3], "body": rest[hd.end() + 1:stop][:-2]})
-        got += record([{"ts": m["ts"], "from": m["from"], "to": me, "subject": m["subject"], "body": m["body"], "host": h.get(m["from"])} for m in new])
+        got += record([{**m, "to": me, "host": h.get(m["from"])} for m in new])
 
 
 def send(me, peer, host, text):        # returns (telex's answer, ok); telex exits 0 on 'Not sent' too, so judge by its words
@@ -110,21 +113,17 @@ def install():
     except (ImportError, ValueError) as e:
         sys.exit(f"GTK 4 for Python is missing ({e}). Arch: sudo pacman -S python-gobject gtk4 libadwaita; "
                  "Debian/Ubuntu: sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1")
-    SHARE.mkdir(parents=True, exist_ok=True)
-    exe = SHARE / "telex-chat"; shutil.copy(__file__, exe); exe.chmod(0o755)
-    link = HOME / ".local/bin/telex-chat"; link.parent.mkdir(parents=True, exist_ok=True)
-    if link.is_symlink() or not link.exists(): link.unlink(missing_ok=True); link.symlink_to(exe)
-    else: print(f"left {link} alone (not a link)")
-    for d, arg in ((HOME / ".local/share/applications", ""), (HOME / ".config/autostart", " --hidden")):
-        d.mkdir(parents=True, exist_ok=True); (d / "telex-chat.desktop").write_text(DESKTOP.format(exe=exe, arg=arg))
-    print(f"installed {exe}; open it with telex-chat (it also starts, hidden, when you log in)")
+    for p in (EXE, LINK, *ENTRIES): p.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(__file__, EXE); EXE.chmod(0o755)
+    if LINK.is_symlink() or not LINK.exists(): LINK.unlink(missing_ok=True); LINK.symlink_to(EXE)
+    else: print(f"left {LINK} alone (not a link)")
+    for p, arg in ENTRIES.items(): p.write_text(DESKTOP.format(exe=EXE, arg=arg))
+    print(f"installed {EXE}; open it with telex-chat (it also starts, hidden, when you log in)")
 
 
 def uninstall():
-    exe, link = SHARE / "telex-chat", HOME / ".local/bin/telex-chat"
-    if link.is_symlink() and os.readlink(link) == str(exe): link.unlink()
-    for p in (exe, HOME / ".local/share/applications/telex-chat.desktop", HOME / ".config/autostart/telex-chat.desktop"):
-        p.unlink(missing_ok=True)
+    if LINK.is_symlink() and os.readlink(LINK) == str(EXE): LINK.unlink()
+    for p in (EXE, *ENTRIES): p.unlink(missing_ok=True)
     print(f"telex-chat removed. Your chat history is kept: {HIST}")
 
 
@@ -133,8 +132,8 @@ def gui(hidden):
     from gi.repository import Adw, Gdk, Gio, GLib, Gsk, Gtk
 
     log, made, unread = history(), {}, collections.Counter()   # all saved messages; (me, peer) -> chats started here, unread count
-    state = {"me": ME, "sel": None, "first": True, "again": False}
-    busy, pending = threading.Lock(), set()   # pending: (from, to, body) of sends in flight; the tap leaves them to do_send
+    state = {"me": ME, "sel": None, "first": True}
+    wake, pending = threading.Event(), set()   # wake: the room changed; pending: (from, to, body) of sends in flight; the tap leaves them to do_send
 
     def threads():                     # peer -> {"host", "msgs", "last"}: the chats of the name shown
         me = state["me"]; ts = {peer: {**v, "msgs": []} for (m, peer), v in made.items() if m == me}
@@ -174,8 +173,11 @@ def gui(hidden):
             for k in self.kids:            # stacked; out hugs the right edge, in the left
                 r = Gdk.Rectangle(); r.width, r.height, r.y = self.fit(k, w), self.high(k, w), y; r.x = w - r.width if self.out else 0; k.size_allocate(r, -1); y += r.height + 2
 
+    def clear(box):
+        while (row := box.get_first_child()) is not None: box.remove(row)
+
     def show_threads():
-        while (row := tlist.get_first_child()) is not None: tlist.remove(row)
+        clear(tlist)
         for peer, t in sorted(threads().items(), key=lambda kv: kv[1]["last"], reverse=True):
             name, n = f"{peer}@{t['host']}" if t["host"] else peer, unread[(state["me"], peer)]
             lab = Gtk.Label(label=f"{name}  ({n})" if n else name, xalign=0, ellipsize=3,   # 3 = END
@@ -185,7 +187,7 @@ def gui(hidden):
             if peer == state["sel"]: tlist.select_row(row)
 
     def show_msgs():
-        while (row := mlist.get_first_child()) is not None: mlist.remove(row)
+        clear(mlist)
         t, mine = threads().get(state["sel"]), state["me"] in own()
         compose.set_sensitive(t is not None and mine); compose.set_placeholder_text("Message" if mine else f"View only: {state['me']} is not one of your names")
         for e in (t["msgs"] if t else []): mlist.append(bubble(e))
@@ -203,7 +205,7 @@ def gui(hidden):
         state["sel"] = peer; show_threads(); show_msgs(); compose.grab_focus()
 
     def names():                       # the picker: own names first, then every other name seen, each with its unread count
-        while (row := plist.get_first_child()) is not None: plist.remove(row)
+        clear(plist)
         mine = own()
         for n in mine + sorted(seen() - set(mine)):
             k = sum(v for (m, _), v in unread.items() if m == n); label = n + (f"  ({k})" if k else "") + ("" if n in mine else "  · view only")
@@ -227,15 +229,11 @@ def gui(hidden):
             GLib.idle_add(lambda: state["sel"] == peer and show_msgs())
         threading.Thread(target=work, daemon=True).start()
 
-    def scan(*_):                      # the room changed: tap it, then collect mail for every own name
-        state["again"] = True
-        if not busy.acquire(blocking=False): return
-        def work(new=[]):
-            try:
-                while state["again"]: state["again"] = False; new += tap(pending) + [e for n in own() for e in ingest(n)]
-            finally: busy.release()
-            GLib.idle_add(lambda: (arrived(new), state["again"] and scan()) and False)
-        threading.Thread(target=work, daemon=True).start()
+    def worker():                      # one thread: each time the room changes, tap it, then collect mail for every own name
+        while wake.wait():
+            wake.clear()
+            try: GLib.idle_add(arrived, tap(pending) + [e for n in own() for e in ingest(n)])
+            except Exception: sys.excepthook(*sys.exc_info())
 
     def arrived(new):
         log.extend(new); active, mine = win.is_active(), own()
@@ -265,8 +263,7 @@ def gui(hidden):
     def activate(_app):
         nonlocal win, tlist, mlist, compose, adj, who, plist
         if win is None:
-            win = Adw.ApplicationWindow(application=app, default_width=820, default_height=560, title="telex chat")
-            win.connect("close-request", lambda w: (w.set_visible(False), True)[1])   # keeps running for mail
+            win = Adw.ApplicationWindow(application=app, default_width=820, default_height=560, title="telex chat", hide_on_close=True)   # keeps running for mail
             side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=80)
             who = Gtk.MenuButton(label=f"You: {ME}", margin_top=8, margin_start=8, margin_end=8, popover=Gtk.Popover(), css_classes=["who"]); side.append(who)
             pentry = Gtk.Entry(placeholder_text="Pick a name or type one"); pentry.connect("activate", lambda en: (be(en.get_text()), en.set_text("")))
@@ -288,8 +285,8 @@ def gui(hidden):
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
-            state["mon"] = Gio.File.new_for_path(str(ROOM)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None); state["mon"].connect("changed", scan)
-            app.hold(); show_threads(); show_msgs(); scan()   # no polling: the room is watched
+            state["mon"] = Gio.File.new_for_path(str(ROOM)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None); state["mon"].connect("changed", lambda *_: wake.set())
+            threading.Thread(target=worker, daemon=True).start(); app.hold(); show_threads(); show_msgs(); wake.set()   # no polling: the room is watched
         if not (hidden and state["first"]): win.present()
         state["first"] = False
 

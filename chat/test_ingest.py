@@ -40,8 +40,8 @@ def arrive():                          # on the 3rd snapshot (dave, erin: the la
 
 
 reads, real = [], chat.telex
-chat.telex = lambda *a: (reads.append(a), real(*a))[1]
-got = chat.ingest(after_snapshot=arrive)
+chat.telex = lambda *a: (reads.append(a), arrive(), real(*a))[2]   # ingest's only telex call is the read, right after its snapshot
+got = chat.ingest()
 chat.telex = real
 check("late mail came back in the same read as the snapshot (3 reads, 12 KB cap)", len(reads), 3)
 hist = [(e["from"], e["subject"], e["body"]) for e in chat.history()]
