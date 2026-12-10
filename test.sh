@@ -327,7 +327,8 @@ check "headless turn finds telex through ~/.local/bin" "$(grep -c 'Run: telex re
 "$C" send --receipt rq1 rq2 'Ask me' body >/dev/null; "$C" send rq1 rq2 plain x >/dev/null; out="$("$C" read rq2)"
 check "a read receipt: one per asking message, to its sender, empty, same subject; the reader sees none of it" \
   "$(rows 'select(.to == "rq1") | [.from, .subject, .body, .receipt] | join("/")')/$(echo "$out" | grep -ci receipt)" "rq2/Ask me//read/0"
-"$C" read rq1 >/dev/null; check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | count)" "0"
+out="$("$C" read rq1)"; check "a receipt reads as one: '--- receipt from'" "$(echo "$out" | head -1 | cut -d' ' -f1-4)" "--- receipt from rq2"
+check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | count)" "0"
 
 # two machines over Tailscale: each has its own HOME, room and port, and a small server runs `_recv` per connection as launchd and systemd do
 export M1="$HOME" M2="$T/m2"; mkdir -p "$M2/.telex"; B="$M2/.telex/telex"; A="$T/a-telex"

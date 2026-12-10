@@ -14,7 +14,7 @@ HIST, NAMES = SHARE / "history.jsonl", SHARE / "names"   # NAMES: own names this
 EXE, LINK = SHARE / "telex-chat", HOME / ".local/bin/telex-chat"
 ENTRIES = {HOME / ".local/share/applications/telex-chat.desktop": "", HOME / ".config/autostart/telex-chat.desktop": " --hidden"}
 NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,31}")
-HEAD = re.compile(r"^--- from ([A-Za-z0-9][A-Za-z0-9_.-]{0,31}) at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ): (.*)$", re.M)
+HEAD = re.compile(r"^--- (receipt )?from ([A-Za-z0-9][A-Za-z0-9_.-]{0,31}) at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ): (.*)$", re.M)
 AGENT_VARS = ("CLAUDE", "PI_", "CODEX_", "ANTIGRAVITY_")
 HLOCK, KEYS = threading.Lock(), set()  # history appends (worker threads) vs. deleting a chat; KEYS: every message saved, so each is saved once
 
@@ -56,8 +56,8 @@ def hosts(rm):                         # name -> the machine a remote agent wrot
     return {m["from"]: m["body"][3:] if m["body"].startswith("ts:") else None for m in rm if m["to"] == "telex" and m["subject"] == "join"}
 
 
-def block(m):                          # exactly how `telex read` prints one message
-    return f"--- from {m['from']} at {m['ts']}: {m['subject']}\n{m['body']}\n\n"
+def block(m):                          # exactly how `telex read` prints one message (a receipt says so)
+    return f"--- {'receipt ' * (m.get('receipt') == 'read')}from {m['from']} at {m['ts']}: {m['subject']}\n{m['body']}\n\n"
 
 
 def record(entries):                   # saves the ones not saved before (key: ts+from+to+body); returns them
@@ -107,8 +107,8 @@ def ingest(me=ME):   # read one own name's mail: snapshot lines match exactly, l
         rest = text[pos:]; heads = list(HEAD.finditer(rest))
         for i, hd in enumerate(heads):
             stop = heads[i + 1].start() if i + 1 < len(heads) else len(rest)
-            new.append({"ts": hd[2], "from": hd[1], "subject": hd[3], "body": rest[hd.end() + 1:stop][:-2]})
-        got += record([{**m, "to": me, "host": h.get(m["from"])} for m in new if "receipt" not in m]) + [m for m in new if "receipt" in m]   # receipts: never saved (two can be identical)
+            new.append({"ts": hd[3], "from": hd[2], "subject": hd[4], "body": rest[hd.end() + 1:stop][:-2]} | ({"receipt": "read"} if hd[1] else {}))
+        got += record([{**m, "to": me, "host": h.get(m["from"])} for m in new if "receipt" not in m]) + [{**m, "to": me} for m in new if "receipt" in m]   # receipts: never saved (two can be identical)
 
 
 def subject(text): return text.strip().splitlines()[0][:60]

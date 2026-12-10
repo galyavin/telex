@@ -80,6 +80,10 @@ check("reading founder's mail returns each receipt, saves none", [(e["from"], e[
 check("each receipt marks the oldest unread send with its subject", chat.receipts(got[:1]), {chat.key(one)})
 check("the next receipt with that subject marks the next send", chat.receipts(got[1:]), {chat.key(two), chat.key(other)})
 check("read is saved in history", [e.get("read") for e in chat.history() if e["to"] == "amy"], [True] * 3)
+late = sent("late one"); send("amy", "first", "x"); chat.telex("read", "amy"); real, calls = chat.room, []
+chat.room = lambda: [m for m in real() if len(calls) > 1 or m.get("receipt") != "read"] + [calls.append(1)][:0]   # the first snapshot misses the receipt
+got = chat.ingest(); chat.room = real
+check("a receipt that lands after the snapshot is still a receipt", [(e["subject"], e.get("receipt")) for e in got] + [chat.receipts(got) == {chat.key(late)}], [("first", None), ("late one", "read"), True])
 (tmp / "chat" / "history.jsonl").open("a").write('{"ts": "t", "peer": "old", "dir": "out", "body": "b"}\n')
 check("old entries count as founder's", chat.history()[-1]["from"] + ">" + chat.history()[-1]["to"], "founder>old")
 shutil.rmtree(tmp)

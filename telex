@@ -243,7 +243,7 @@ case "$cmd" in
     msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1."; exit 0; }
     n="$(printf '%s\n' "$msgs" | jq -n '[foreach inputs as $m (0; . + ($m.subject + $m.body | length)) | select(. <= 12000)]
       | [length, 1] | max')" || exit 1                  # show the first messages that fit ~12 KB, at least one
-    printf '%s\n' "$msgs" | head -n "$n" | jq -r '"--- from \(.from) at \(.ts): \(.subject)\n\(.body)\n"' || exit 1
+    printf '%s\n' "$msgs" | head -n "$n" | jq -r '"--- \(if .receipt == "read" then "receipt " else "" end)from \(.from) at \(.ts): \(.subject)\n\(.body)\n"' || exit 1
     left=$(( $(printf '%s\n' "$msgs" | wc -l) - n ))
     compact "$1" "$n" && printf '%s\n' "$msgs" | head -n "$n" | jq -c 'select(.receipt == "ask") | {from, subject}' >&3
     echo "You are $1. Reply: $CMD send $1 <to> 'Re: <subject>' '<body>'"
