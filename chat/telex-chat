@@ -143,7 +143,7 @@ def gui(hidden):
     def bubble(e):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=4, margin_bottom=4,
                       margin_start=12, margin_end=12, halign=Gtk.Align.END if e["dir"] == "out" else Gtk.Align.START)
-        card = Gtk.Box(css_classes=["card"]); box.append(card)
+        card = Gtk.Box(css_classes=["card", "out"] if e["dir"] == "out" else ["card"]); box.append(card)
         card.append(Gtk.Label(label=e["body"], wrap=True, selectable=True, xalign=0, max_width_chars=60,
                               margin_top=6, margin_bottom=6, margin_start=10, margin_end=10))
         note = e.get("answer") if e["dir"] == "out" else None
@@ -244,6 +244,8 @@ def gui(hidden):
             main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); main.append(scroll); main.append(compose)
             body = Gtk.Paned(start_child=side, end_child=main, position=230, shrink_start_child=False)
             win.set_content(body)                # no header bar: the highlighted row already names the chat
+            css = Gtk.CssProvider(); css.load_from_string(".card.out { background-color: #0A84FF; color: white; }")   # sent: blue, like iMessage
+            Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
             app.hold(); show_threads(); show_msgs(); GLib.timeout_add_seconds(1, tick); tick()
