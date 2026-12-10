@@ -124,15 +124,14 @@ def uninstall():
 
 def gui(hidden):
     import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gio, GLib, Gtk
+    from gi.repository import Adw, Gdk, Gio, GLib, Gsk, Gtk
 
     threads = {}                       # peer -> {"host", "msgs", "unread", "last"}
     state = {"sel": None, "stamp": None, "first": True}
     busy = threading.Lock()
 
     def thread(peer, host=None):
-        t = threads.setdefault(peer, {"host": None, "msgs": [], "unread": 0, "last": ""}); t["host"] = t["host"] or host
-        return t
+        t = threads.setdefault(peer, {"host": None, "msgs": [], "unread": 0, "last": ""}); t["host"] = t["host"] or host; return t
 
     def add(e, seen=True):
         t = thread(e["peer"], e.get("host")); t["msgs"].append(e); t["last"] = max(t["last"], e["ts"])
@@ -140,18 +139,35 @@ def gui(hidden):
 
     for e in history(): add(e)
 
-    def bubble(e):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=4, margin_bottom=4,
-                      margin_start=12, margin_end=12, halign=Gtk.Align.END if e["dir"] == "out" else Gtk.Align.START)
-        card = Gtk.Box(css_classes=["card", "out"] if e["dir"] == "out" else ["card"]); box.append(card)
-        card.append(Gtk.Label(label=e["body"], wrap=True, selectable=True, xalign=0, max_width_chars=60,
-                              margin_top=6, margin_bottom=6, margin_start=10, margin_end=10))
-        note = e.get("answer") if e["dir"] == "out" else None
-        small = Gtk.Label(label=f"{e['ts'][11:16]}  {note or ''}", wrap=True, xalign=1 if e["dir"] == "out" else 0,
-                          css_classes=["dim-label", "caption"])
-        if e["dir"] == "out": small.add_css_class("error" if not e.get("ok", True) else "warning" if "(new name;" in (note or "") else "dim-label")
-        box.append(small)
-        return box
+    def bubble(e):                     # one message: bubble with a tail, status line under it
+        out = e["dir"] == "out"; card = Gtk.Box(css_classes=["bubble", "out" if out else "in"], margin_end=6 if out else 0, margin_start=0 if out else 6)
+        card.append(Gtk.Label(label=e["body"], wrap=True, wrap_mode=2, selectable=True, xalign=0, hexpand=True,   # 2 = WORD_CHAR
+                              margin_top=7, margin_bottom=7, margin_start=12, margin_end=12))
+        ov = Gtk.Overlay(child=card); ov.add_overlay(Tail(out)); note = e.get("answer") if out else None
+        small = Gtk.Label(label=f"{e['ts'][11:16]}  {note or ''}", wrap=True, xalign=1 if out else 0, css_classes=["dim-label", "caption"])
+        if out: small.add_css_class("error" if not e.get("ok", True) else "warning" if "(new name;" in (note or "") else "dim-label")
+        return Row(out, ov, small)
+
+    class Tail(Gtk.Widget):            # the bubble's bottom corner squared off, curling out to a point, in the bubble's colour
+        def __init__(self, out): super().__init__(width_request=18, height_request=14, valign=Gtk.Align.END, halign=Gtk.Align.END if out else Gtk.Align.START); self.out = out
+        def do_snapshot(self, snap):
+            w, h = self.get_width(), self.get_height(); x = (lambda v: v) if self.out else (lambda v: w - v); b = Gsk.PathBuilder.new()
+            b.move_to(x(0), 0); b.line_to(x(12), 0); b.cubic_to(x(12), h * .6, x(14), h * .9, x(w), h); b.line_to(x(0), h); b.close()
+            c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c)
+
+    class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 70%), hugging its side
+        def __init__(self, out, *kids): super().__init__(margin_top=4, margin_bottom=4, margin_start=12, margin_end=12); self.out, self.kids = out, kids; [k.set_parent(self) for k in kids]
+        def do_dispose(self): [k.unparent() for k in self.kids]
+        def do_get_request_mode(self): return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+        def fit(self, k, w): mn, nat = k.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]; return max(mn, min(nat, int(w * .7)))
+        def high(self, k, w): return k.measure(Gtk.Orientation.VERTICAL, self.fit(k, w) if w >= 0 else -1)[1]
+        def do_measure(self, orient, size):
+            if orient == Gtk.Orientation.HORIZONTAL: mn = max(k.measure(orient, -1)[0] for k in self.kids); return mn, mn, -1, -1
+            h = sum(self.high(k, size) for k in self.kids) + 2; return h, h, -1, -1
+        def do_size_allocate(self, w, _h, _b):
+            y = 0
+            for k in self.kids:            # stacked; out hugs the right edge, in the left
+                r = Gdk.Rectangle(); r.width, r.height, r.y = self.fit(k, w), self.high(k, w), y; r.x = w - r.width if self.out else 0; k.size_allocate(r, -1); y += r.height + 2
 
     def show_threads():
         while (row := tlist.get_first_child()) is not None: tlist.remove(row)
@@ -239,12 +255,12 @@ def gui(hidden):
             rc = Gtk.GestureClick(button=3); tlist.add_controller(rc); rc.connect("pressed", menu)
             act = Gio.SimpleAction.new("forget", GLib.VariantType("s")); act.connect("activate", lambda _a, p: confirm(p.get_string())); app.add_action(act)
             mlist = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); scroll = Gtk.ScrolledWindow(child=mlist, vexpand=True); adj = scroll.get_vadjustment()
-            compose = Gtk.Entry(placeholder_text="Message", hexpand=True, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
-            compose.connect("activate", do_send)
+            compose = Gtk.Entry(placeholder_text="Message", hexpand=True, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8); compose.connect("activate", do_send)
             main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL); main.append(scroll); main.append(compose)
             body = Gtk.Paned(start_child=side, end_child=main, position=230, shrink_start_child=False)
             win.set_content(body)                # no header bar: the highlighted row already names the chat
-            css = Gtk.CssProvider(); css.load_from_string(".card.out { background-color: #0A84FF; color: white; }")   # sent: blue, like iMessage
+            state["in"] = "#3A3A3C" if Adw.StyleManager.get_default().get_dark() else "#E9E9EB"           # received: grey; sent: blue
+            css = Gtk.CssProvider(); css.load_from_string(f".bubble {{ border-radius: 18px; background-color: {state['in']}; }} .bubble.out {{ background-color: #0A84FF; color: white; }}")
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
