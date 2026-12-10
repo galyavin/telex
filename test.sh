@@ -31,7 +31,7 @@ case "$1" in
       sleep "$(cat "$HOME/after" 2>/dev/null || echo 0)" ;;
 esac
 EOF
-printf '#!/bin/sh\n[ "$1" = app-server ] && { env | grep -cE "^(CLAUDE|PI_|ANTIGRAVITY_)" > "$HOME/daemon-env"; exit 0; }\necho push >> "$HOME/pushes"; [ -z "${FAKE_CODEX_WARN:-}" ] || echo "Warning: queued, but could not resume: $FAKE_CODEX_WARN" >&2; exit ${FAKE_CODEX_RC:-1}\n' > "$T/bin/codex"; chmod +x "$T/bin/claude" "$T/bin/codex"
+printf '#!/bin/sh\n[ "$1" = app-server ] && { env | grep -cE "^(CLAUDE|PI_|ANTIGRAVITY_)" > "$HOME/daemon-env"; exit 0; }\necho "push $*" >> "$HOME/pushes"; [ -z "${FAKE_CODEX_WARN:-}" ] || echo "Warning: queued, but could not resume: $FAKE_CODEX_WARN" >&2; exit ${FAKE_CODEX_RC:-1}\n' > "$T/bin/codex"; chmod +x "$T/bin/claude" "$T/bin/codex"
 # fake tailscale: this machine is 127.0.0.2, the other one ("m2host") 127.0.0.1, "theirs" is someone else's. Fake service managers only log.
 cat > "$T/bin/tailscale" <<EOF
 #!/bin/sh
@@ -222,6 +222,7 @@ check "a headless turn's Stop hook exits at once" "$(sort -u "$HOME/hook-rc" | t
 CODEX_THREAD_ID=T-2 "$C" read cx2 >/dev/null; : > "$HOME/pushes"
 for i in 1 2 3; do FAKE_CODEX_RC=0 "$C" send bob cx2 "b$i" x >/dev/null; done
 check "a burst to Codex gives one push" "$(count "$HOME/pushes")" "1"
+check "a Codex wake queues through the running daemon (--remote)" "$(grep -c "queue --remote unix:// " "$HOME/pushes")" "1"
 "$C" read cx2 >/dev/null; FAKE_CODEX_RC=0 "$C" send bob cx2 after-read x >/dev/null
 check "after a read, the next send pushes again" "$(count "$HOME/pushes")" "2"
 touch -t 202001010000 "$TELEX_DIR/.wake-T-2"; FAKE_CODEX_RC=0 "$C" send bob cx2 stale x >/dev/null
