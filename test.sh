@@ -324,6 +324,11 @@ CLAUDE_CODE_SESSION_ID=S-LNK "$C" read nl5 >/dev/null; echo S-LNK > "$HOME/stopp
 check "headless turn finds telex through ~/.local/bin" "$(grep -c 'Run: telex read nl5' "$HOME/wakes")/$(unread nl5)" "1/0"
 : > "$HOME/stopped"; : > "$FAKE_LOG"
 
+"$C" send --receipt rq1 rq2 'Ask me' body >/dev/null; "$C" send rq1 rq2 plain x >/dev/null; out="$("$C" read rq2)"
+check "a read receipt: one per asking message, to its sender, empty, same subject; the reader sees none of it" \
+  "$(rows 'select(.to == "rq1") | [.from, .subject, .body, .receipt] | join("/")')/$(echo "$out" | grep -ci receipt)" "rq2/Ask me//read/0"
+"$C" read rq1 >/dev/null; check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | count)" "0"
+
 # two machines over Tailscale: each has its own HOME, room and port, and a small server runs `_recv` per connection as launchd and systemd do
 export M1="$HOME" M2="$T/m2"; mkdir -p "$M2/.telex"; B="$M2/.telex/telex"; A="$T/a-telex"
 read -r P1 P2 P3 < <(perl -MIO::Socket::INET -e 'my @s = map { IO::Socket::INET->new(LocalAddr => "127.0.0.1", Listen => 1) } 1..3; print join(" ", map { $_->sockport } @s), "\n"')
@@ -346,6 +351,8 @@ check "a reply to a plain name goes back to its machine" "$("$A" read ann | grep
 "$A" send ann ben 'plain again' 'third' >/dev/null
 check "a plain name linked to another machine needs no name@host" "$(onB "$B" read ben | grep -c '^third$')" "1"
 "$A" send ann ben p1 x >/dev/null; check "a remote sender gets the unread hint back" "$("$A" send ann ben p2 x)" "Sent to ben (2 unread, oldest 0 min)."; onB "$B" read ben >/dev/null
+"$A" send --receipt ann ben 'remote ask' x >/dev/null; onB "$B" read ben >/dev/null
+check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to == "ann" and .receipt == "read") | .subject')" "remote ask"; "$A" read ann >/dev/null
 "$A" send ann ben@m2host quoting "it's \"q\" \$HOME \`id\` ; & * ünï
 second line" >/dev/null
 check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
