@@ -67,6 +67,16 @@ send("zed", "both", "tapped, then read")
 chat.tap(); n = len(chat.history()); chat.ingest()
 check("mail the tap saved is not saved again when read", len(chat.history()), n)
 chat.KEYS.clear(); check("after a restart a rescan saves nothing", chat.tap(), [])
+ans, ok = chat.send("founder", "amy", None, "read me")
+amy = {"ts": next(m["ts"] for m in chat.room() if m["to"] == "amy"), "from": "founder", "to": "amy", "body": "read me", "host": None, "answer": ans, "ok": ok}
+far = {"ts": chat.now(), "from": "founder", "to": "bob", "body": "far away", "host": "10.0.0.9", "answer": "Sent to bob@10.0.0.9.", "ok": True}
+bad = {"ts": chat.now(), "from": "founder", "to": "cy", "body": "failed", "host": None, "answer": "Not sent: x", "ok": False}
+chat.record([amy, far, bad]); chat.mark_read()
+check("a sent line still in the room is not read; nor is unread tapped mail", [e["body"] for e in chat.history() if e.get("read") and e["to"] in ("amy", "pi-x")], [])
+chat.telex("read", "amy")
+check("telex read flips it to read", chat.mark_read(), {chat.key(amy)})
+check("read survives a restart (it is in history)", [e.get("read") for e in chat.history() if e["to"] == "amy"], [True])
+check("remote and failed sends never turn read", [e.get("read") for e in chat.history() if e["to"] in ("bob", "cy")], [None, None])
 (tmp / "chat" / "history.jsonl").open("a").write('{"ts": "t", "peer": "old", "dir": "out", "body": "b"}\n')
 check("old entries count as founder's", chat.history()[-1]["from"] + ">" + chat.history()[-1]["to"], "founder>old")
 shutil.rmtree(tmp)
