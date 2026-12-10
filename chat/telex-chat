@@ -162,11 +162,11 @@ def gui(hidden):
             b.move_to(x(0), 0); b.line_to(x(12), 0); b.cubic_to(x(12), h * .6, x(14), h * .9, x(w), h); b.line_to(x(0), h); b.close()
             c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c)
 
-    class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 85%), hugging its side
+    class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 90%), hugging its side
         def __init__(self, out, *kids): super().__init__(margin_top=4, margin_bottom=4, margin_start=12, margin_end=12); self.out, self.kids = out, kids; [k.set_parent(self) for k in kids]
         def do_dispose(self): [k.unparent() for k in self.kids]
         def do_get_request_mode(self): return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
-        def fit(self, k, w): mn, nat = k.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]; return max(mn, min(nat, int(w * .85)))
+        def fit(self, k, w): mn, nat = k.measure(Gtk.Orientation.HORIZONTAL, -1)[:2]; return max(mn, min(nat, int(w * .9)))
         def high(self, k, w): return k.measure(Gtk.Orientation.VERTICAL, self.fit(k, w) if w >= 0 else -1)[1]
         def do_measure(self, orient, size):
             if orient == Gtk.Orientation.HORIZONTAL: mn = max(k.measure(orient, -1)[0] for k in self.kids); return mn, mn, -1, -1
