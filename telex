@@ -110,7 +110,7 @@ wake_agy() {                       # Antigravity: a notice only to an idle conve
 
 deliver() {                        # store "from to line [sender's machine]" here and wake the recipient here
   local target sid due; target="$(session_of "$2")"; sid="${target#*:}"
-  [[ ! "$target" =~ ^(ts|ssh): ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
+  [[ "$target" != ts:* ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
   due="$(locked _send "$2" "$sid" "$3" "$1" "${4:-}")" || exit 1; u="${due#wake}"   # u: " (3 unread, oldest 40 min)" when mail was already waiting
   if [ -n "$target" ]; then echo "Sent to $2$u."
   else echo "Sent to $2 (new name; it gets this when it first reads)$u. If $2 is on another machine, send to $2@<host>."; fi
@@ -142,7 +142,7 @@ case "$cmd" in
     rc=""; case "${1:-}" in --receipt) rc=ask; shift ;; --receipt=read) rc=read; shift ;; esac   # =read: only read sends it
     [ $# -ge 3 ] || usage; host=""; [[ "$2" == *@* ]] && host="${2##*@}"
     set -- "$(lower "$1")" "$(lower "${2%%@*}")" "${@:3}"; valid "$1"; valid "$2"; room
-    [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" =~ ^(ts|ssh): ]] && host="${link##*[:@]}"; }     # ssh:user@ip: from v0.4
+    [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
     msg="$(line "$1" "$2" "$3" "${*:4}" "$rc")"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
     locked _join "$1"                 # link the sender here as a local send would, so the reply can wake it
     ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 0; }

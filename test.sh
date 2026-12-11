@@ -360,8 +360,8 @@ check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to 
 second line" >/dev/null
 check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
 second line"
-echo '{"from":"olga","to":"telex","subject":"join","body":"ssh:someone@127.0.0.1"}' >> "$LOG"; "$A" send ann olga v4 x >/dev/null
-check "a v0.4 ssh link still reaches its machine" "$(grep -c '"to":"olga"' "$M2/.telex/telex.jsonl")/$(grep -c '"to":"olga"' "$LOG")" "1/0"
+echo '{"from":"olga","to":"telex","subject":"join","body":"ssh:someone@127.0.0.1"}' >> "$LOG"; o="$("$A" send ann olga v4 x)"
+check "a leftover v0.4 ssh link is dead: the mail stays here" "$o $(grep -c '"to":"olga"' "$M2/.telex/telex.jsonl")/$(grep -c '"to":"olga"' "$LOG")" "Sent to olga. 0/1"
 onB "$B" read ben >/dev/null; n="$(count "$M2/.telex/telex.jsonl")"; new() { echo $(( $(count "$M2/.telex/telex.jsonl") - n )); }
 refused=; for w in '{"Node":{},"UserProfile":{"LoginName":"other@x"}}' '{"Node":{"Tags":["tag:srv"]},"UserProfile":{"LoginName":"me@x"}}' '' '{}'; do
   printf '%s' "$w" > "$T/whois"; refused="$refused$("$A" send ann ben@m2host hi x | grep -c '^Refused: ')"; done; rm "$T/whois"
