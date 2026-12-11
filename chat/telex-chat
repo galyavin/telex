@@ -60,7 +60,7 @@ def block(m):                          # exactly how `telex read` prints one mes
 def record(entries):                   # saves the ones not saved before (key: ts+from+to+body); returns them
     new = []
     with HLOCK:
-        if not KEYS: KEYS.update(map(key, history())); KEYS.add(None)
+        if not KEYS: KEYS.update(map(key, history()))
         for e in entries:
             if key(e) not in KEYS: KEYS.add(key(e)); new.append(e)
         if new:                        # the file changes only when a message is saved
@@ -81,9 +81,10 @@ def forget(me, peer):                  # delete one chat from history
 
 
 def receipts(new):                     # each read receipt marks the oldest unread message sent to that peer with its subject as read; returns their keys
+    if not (rs := [r for r in new if r.get("receipt") == "read"]): return set()
     with HLOCK:
         es, got = history(), set()
-        for r in [r for r in new if r.get("receipt") == "read"]:
+        for r in rs:
             if m := next((e for e in es if (e["from"], e["to"], e.get("subject")) == (r["to"], r["from"], r["subject"]) and not e.get("read")), None): m["read"] = True; got.add(key(m))
         if got: rewrite(es)
     return got
