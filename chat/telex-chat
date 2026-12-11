@@ -121,7 +121,7 @@ def send(me, peer, host, text):        # returns (telex's answer, ok); telex exi
 DESKTOP = "[Desktop Entry]\nType=Application\nName=telex chat\nComment=Chat with your AI agents over telex\n" \
           "Exec={exe}{arg}\nIcon=mail-message-new\nCategories=Network;Chat;\nTerminal=false\n"
 
-CSS = """.bubble { border-radius: 18px; background-color: $IN; } .bubble.out { background-color: #0A84FF; color: white; }
+CSS = """.bubble.out { color: white; }
 .bubble label { font-size: 15px; line-height: 1.35; } .meta { font-size: 12px; } .tname { font-size: 14px; } .unread { font-weight: bold; }
 .side { background-color: mix(@window_bg_color, black, .14); } .you { font-size: 12px; opacity: .55; } .who > button { font-size: 15px; font-weight: 500; padding: 2px 6px; }
 .newchat, .composer { border: none; box-shadow: none; background-color: alpha(currentColor, .07); } .newchat { min-height: 32px; border-radius: 8px; }
@@ -170,20 +170,20 @@ def gui(hidden):
         return ts
 
     def bubble(e, top):                # one message with its tail; sent: ticks (accepted, read), and telex's words when it failed or warned
-        out = e["from"] == state["me"]; card = Gtk.Box(css_classes=["bubble", "out" if out else "in"], margin_end=10 if out else 0, margin_start=0 if out else 10)
+        out = e["from"] == state["me"]; card = Card(out)
         card.append(Gtk.Label(label=e["body"], wrap=True, wrap_mode=2, selectable=True, xalign=0, hexpand=True,   # 2 = WORD_CHAR
                               margin_top=8, margin_bottom=8, margin_start=12, margin_end=12))
-        ov = Gtk.Overlay(child=card); ov.add_overlay(Tail(out)); note, ok = e.get("answer") or "", e.get("ok", True)
+        note, ok = e.get("answer") or "", e.get("ok", True)
         if out and ok and note != "sending…": card.append(Gtk.Label(label="✓✓" if e.get("read") else "✓", tooltip_text="Read" if e.get("read") else "Delivered", css_classes=["ticks"], valign=Gtk.Align.END, margin_bottom=6, margin_end=10))
-        if not (out and note and (not ok or "(new name;" in note)): return Row(out, top, ov)
-        return Row(out, top, ov, Gtk.Label(label=note, wrap=True, xalign=1, css_classes=["meta", "error" if not ok else "warning" if "(new name;" in note else "dim-label"]))
+        if not (out and note and (not ok or "(new name;" in note)): return Row(out, top, card)
+        return Row(out, top, card, Gtk.Label(label=note, wrap=True, xalign=1, css_classes=["meta", "error" if not ok else "warning" if "(new name;" in note else "dim-label"]))
 
-    class Tail(Gtk.Widget):            # iMessage tail: covers the bubble's round outer-bottom corner (R 22 > its 18, so no seam), a concave horn sweeps 10 px out to a sharp tip on the bottom line, and its underside scoops back up (6 px deep) to meet the bottom 15 px in from the tip
-        def __init__(self, out): super().__init__(width_request=32, height_request=22, valign=Gtk.Align.END, halign=Gtk.Align.END if out else Gtk.Align.START); self.out = out
+    class Card(Gtk.Box):               # the bubble and its tail as one outline, fitted (under 0.1 px) to an iMessage screenshot scaled to our 41 px line: the side curves in 11 px over the last 20, then a lobe hangs 7 px below and scoops back to the bottom 22 px in
+        def __init__(self, out): super().__init__(css_classes=["bubble", "out" if out else "in"], margin_bottom=7); self.out = out
         def do_snapshot(self, snap):
-            w, h = self.get_width(), self.get_height(); e, R, m = w - 10, 22, w - 15; x = (lambda v: v) if self.out else (lambda v: w - v); b = Gsk.PathBuilder.new()
-            b.move_to(x(e - R), h); b.line_to(x(m), h); b.cubic_to(x(m + 2.3), h, x(e - 2.55), h - 6, x(e - 1.5), h - 6); b.cubic_to(x(e + 3.5), h - 6, x(w - 1), h - 2.8, x(w), h); b.cubic_to(x(e + 8), h - 5.5, x(e), h - 7.5, x(e), h - 17); b.line_to(x(e), h - R); b.conic_to(x(e), h, x(e - R), h, .7071); b.close()
-            c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c)
+            w, h, r = self.get_width(), self.get_height(), 18; x = (lambda v: w + v) if self.out else (lambda v: -v); b = Gsk.PathBuilder.new()   # x: offset from the outer side
+            b.move_to(x(r - w), 0); b.line_to(x(-r), 0); b.conic_to(x(0), 0, x(0), r, .7071); b.line_to(x(0), h - 20.2); b.cubic_to(x(0), h - 7.2, x(-10.8), h - 4, x(-10.8), h); b.cubic_to(x(-10.8), h + 4.5, x(-6.5), h + 6, x(-9.4), h + 6.9); b.cubic_to(x(-13), h + 6.5, x(-19), h + 1, x(-22), h)
+            b.line_to(x(r - w), h); b.conic_to(x(-w), h, x(-w), h - r, .7071); b.line_to(x(-w), r); b.conic_to(x(-w), 0, x(r - w), 0, .7071); b.close(); c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c); Gtk.Widget.do_snapshot(self, snap)
 
     class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 90%), hugging its side
         def __init__(self, out, top, *kids): super().__init__(margin_top=top, margin_start=12, margin_end=12); self.out, self.kids = out, kids; [k.set_parent(self) for k in kids]
@@ -314,7 +314,7 @@ def gui(hidden):
             body = Gtk.Paned(start_child=side, end_child=main, position=230, shrink_start_child=False)
             win.set_content(body)                # no header bar: the highlighted row already names the chat
             state["in"] = "#3A3A3C" if Adw.StyleManager.get_default().get_dark() else "#E9E9EB"           # received: grey; sent: blue
-            css = Gtk.CssProvider(); css.load_from_string(CSS.replace("$IN", state["in"]))
+            css = Gtk.CssProvider(); css.load_from_string(CSS)
             Gtk.StyleContext.add_provider_for_display(win.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             quit_ = Gio.SimpleAction.new("quit", None); quit_.connect("activate", lambda *a: app.quit())
             app.add_action(quit_); app.set_accels_for_action("app.quit", ["<Ctrl>q"])
