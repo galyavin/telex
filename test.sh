@@ -392,7 +392,7 @@ check "a sender that only sent is linked, and the reply wakes it" \
 svc() { find "$HOME/Library/LaunchAgents" "$HOME/.config/systemd" -name 'telex*' 2>/dev/null | count; }
 : > "$T/svc"; a="$("$C" install | grep -c 'listening for your other machines')"; b="$(svc)"; touch "$T/ts-off"
 check "install starts the listener; without Tailscale it says this machine only" \
-  "$a/$([ "$b" -gt 0 ] && echo files)/$(grep -cE 'bootstrap|enable' "$T/svc")/$("$C" install | grep -c 'this machine only')" "1/files/1/1"; rm "$T/ts-off"
+  "$a/$([ "$b" -gt 0 ] && echo files)/$(grep -cE 'bootstrap|systemctl .*enable' "$T/svc")/$("$C" install | grep -c 'this machine only')" "1/files/1/1"; rm "$T/ts-off"
 
 touch "$HOME/telex" "$HOME/.lock"
 check "uninstall refuses TELEX_DIR of / or home" "$(TELEX_DIR=/ "$C" uninstall 2>&1 >/dev/null | grep -c refusing)/$(TELEX_DIR="$HOME/" "$C" uninstall 2>&1 >/dev/null | grep -c refusing)/$([ -e "$HOME/telex" ] && echo kept)" "1/1/kept"
