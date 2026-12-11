@@ -46,10 +46,7 @@ def own(): return [ME] + (NAMES.read_text().split() if NAMES.exists() else [])
 def seen(): return {n for e in room() + history() for n in (e["from"], e["to"])} - {"telex"}
 
 
-def history():                         # entries saved before names existed have peer/dir only: they are founder's
-    for e in (out := jsonl(HIST)):
-        if "from" not in e: e["from"], e["to"] = (ME, e["peer"]) if e.get("dir") == "out" else (e["peer"], ME)
-    return out
+def history(): return jsonl(HIST)
 
 
 def hosts(rm):                         # name -> the machine a remote agent wrote from (telex links it as ts:<ip>); the last link wins
@@ -156,8 +153,6 @@ def gui(hidden):
     from gi.repository import Adw, Gdk, Gio, GLib, Gsk, Gtk
 
     log, made, unread = history(), {}, collections.Counter()   # all saved messages; (me, peer) -> chats started here, unread count
-    for e in (old := [e for e in log if "ok" in e and "subject" not in e]): e["subject"], e["read"] = None, any((r["from"], r["to"]) == (e["to"], e["from"]) and r["ts"] > e["ts"] for r in log)
-    if old: rewrite(log)               # once, for sends from before receipts: read if the peer wrote back after; subject None marks them done
     state = {"me": ME, "sel": None, "first": True}
     wake, pending = threading.Event(), set()   # wake: the room changed; pending: (from, to, body) of sends in flight; the tap leaves them to do_send
 

@@ -82,7 +82,7 @@ wake_codex() {                     # the .wake file marks a notice already queue
     || echo "Could not wake $name in Codex; the mail waits."   # a queued-but-not-resumed message warns on stderr yet exits 0; "active writer" = an open app thread runs it itself
 }
 wake_claude() {                    # a stopped Claude session gets headless turns until its mail is read; success = they started
-  local name="$1" sid="$2" cl cwd self st f n; st="$(status_of "$sid")"; f=("$HOME"/.claude/projects/*/"$sid".jsonl)
+  local name="$1" sid="$2" cl cwd self st f n p; st="$(status_of "$sid")"; f=("$HOME"/.claude/projects/*/"$sid".jsonl)
   [ "$st" = stopped ] && [ -f "$f" ] && n="$(grep -lE "\"id\":\"$sid\",\"via\":\"(clear|compact)\"" "${f%/*}"/*.jsonl | grep -vxF "$f" | head -1)" \
     && n="${n##*/}" && n="${n%.jsonl}" && [ -n "$n" ] && { locked _join "$name" "claude:$n"; wake_claude "$name" "$n"; return; }   # /clear or compaction moved it to a new session (only in its folder; a /resume is not one)
   "${TRY[@]}" "$DIR/.listen-$sid" true || { [ "$st" != stopped ] || echo "$name's session was stopped; a turn for it is on the way."; return 1; }   # a listener or a headless drive already has it: either wakes it
@@ -94,7 +94,7 @@ wake_claude() {                    # a stopped Claude session gets headless turn
   esac
   signed_in "$cl" \
     || { echo "$name's session isn't running; it gets this when it next runs (to let telex start it, sign in once: claude auth login)."; return 1; }
-  cwd="$(grep -ho '"cwd":"[^"]*"' "$HOME"/.claude/projects/*/"$sid".jsonl 2>/dev/null | tail -1 | cut -d'"' -f4)"   # the last folder: sessions move
+  cwd="$(grep -ho '"cwd":"[^"]*"' "${f[@]}" 2>/dev/null | tail -1 | cut -d'"' -f4)"   # the last folder: sessions move
   [ -z "$cwd" ] || [ -d "$cwd" ] || { echo "Could not wake $name: its folder $cwd is gone; the mail waits."; return 1; }
   ( cd "${cwd:-$HOME}" && env -i HOME="$HOME" USER="${USER:-}" PATH="$p" TELEX_DIR="$DIR" perl -MPOSIX -e '
       pipe(R, W); if (fork) { close W; <R>; exit 0 } close R; POSIX::setsid(); close W; exec @ARGV' \
