@@ -63,7 +63,6 @@ register() {                       # under the lock: link the name to this sessi
   local cur old; cur="${2:-$(here)}"; old="$(session_of "$1")"
   [ "$cur" = "$old" ] && return 0
   [ "$cur" = none ] && [ -n "$old" ] && return 0
-  [[ "$cur" == ts:* && "$old" =~ ^(claude|codex|pi|agy): ]] && return 0      # a remote machine's namesake never takes a local name
   append "$(line "$1" telex join "$cur")"
 }
 claude_bin() {                     # the running Claude's own binary, else the newest one bundled with the desktop app, else PATH
@@ -114,7 +113,7 @@ deliver() {                        # store "from to line [sender's machine]" her
   [[ ! "$target" =~ ^(ts|ssh): ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
   due="$(locked _send "$2" "$sid" "$3" "$1" "${4:-}")" || exit 1; u="${due#wake}"   # u: " (3 unread, oldest 40 min)" when mail was already waiting
   if [ -n "$target" ]; then echo "Sent to $2$u."
-  else echo "Sent to $2 (new name; it gets this when it first reads)$u."; fi
+  else echo "Sent to $2 (new name; it gets this when it first reads)$u. If $2 is on another machine, send to $2@<host>."; fi
   [[ "$due" == wake* ]] || exit 0
   case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; agy:*) wake_agy "$2" "$sid" ;; esac
   exit 0

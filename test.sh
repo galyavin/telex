@@ -68,6 +68,7 @@ check "install says how to sign in the CLI" "$(echo "$out" | grep -cF "\"$T/bin/
 
 "$C" read bob >/dev/null; CLAUDE_CODE_SESSION_ID=S-A "$C" read alice >/dev/null
 check "send to someone new works, with a heads-up" "$("$C" send bob Carol.2 early bird | grep -c 'gets this when it first reads')" "1"
+check "a new name's heads-up points to name@host for another machine" "$("$C" send bob dora hi x | grep -o 'If .*')" "If dora is on another machine, send to dora@<host>."
 check "their mail waits until they first read" "$(unread Carol.2)" "1"
 TMPDIR=/nonexistent "$C" send bob alice lock "x" >/dev/null 2>&1; check "lock does not depend on TMPDIR" "$?" "0"
 "$C" send bob alice words this body has no quotes >/dev/null; check "unquoted body words are kept" "$("$C" read alice | grep -c '^this body has no quotes$')" "1"
@@ -293,7 +294,7 @@ check "an unknown conversation, or only a dead Antigravity's hub: no notice, and
 
 # names ignore case
 check "Bob and bob are one mailbox" "$("$C" send carol Bob hi x)/$(unread bob)" "Sent to bob./1"
-uh() { "$C" send carol uh1 "$1" x | sed 's/.*reads)//'; }                # a sender sees mail piling up; a new name gets the same hint
+uh() { "$C" send carol uh1 "$1" x | sed 's/.*reads)//; s/ If uh1 .*//'; }                # a sender sees mail piling up; a new name gets the same hint
 check "a burst of 3 shows no hint, then 2, then 3 unread" "$(uh a)|$(uh b)|$(uh c)" ".| (2 unread, oldest 0 min).| (3 unread, oldest 0 min)."
 age() { jq -cn --argjson s "$1" '{ts: (now - $s | todate), from: "x", to: "uh2", subject: "old", body: ""}' >> "$LOG"; "$C" send carol uh2 n x | grep -o 'oldest [^)]*'; "$C" read uh2 >/dev/null; }
 check "the oldest one's age rounds down: min, h, days" "$(age 3540)/$(age 3600)/$(age 172000)/$(age 172800)" "oldest 59 min/oldest 1 h/oldest 47 h/oldest 2 days"
@@ -349,8 +350,9 @@ check "first contact by name@host arrives, and the sender's machine is kept ther
   "$(echo "$out" | grep -c 'Sent to ben')/$(echo "$got" | grep -c '^first$')/$(echo "$got" | grep -c 'from ann')/$(route "$M2/.telex" ann)" "1/1/1/ts:127.0.0.1"
 onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben ann 'Re: hello' 'second' >/dev/null
 check "a reply to a plain name goes back to its machine" "$("$A" read ann | grep -c '^second$')/$(route "$M1/.telex" ben)" "1/ts:127.0.0.1"
-"$A" send ann ben 'plain again' 'third' >/dev/null
-check "a plain name linked to another machine needs no name@host" "$(onB "$B" read ben | grep -c '^third$')" "1"
+CLAUDE_CODE_SESSION_ID=S-OLDBEN "$A" read ben >/dev/null; onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben ann moved x >/dev/null; "$A" read ann >/dev/null
+"$A" send ann ben 'plain again' 'third' >/dev/null       # ben moved to M2: its send there replaces the stale local link here, and plain-name mail follows
+check "a name that moved machines: its send replaces the stale local link, and mail follows it" "$(route "$M1/.telex" ben)/$(onB "$B" read ben | grep -c '^third$')" "ts:127.0.0.1/1"
 "$A" send ann ben p1 x >/dev/null; check "a remote sender gets the unread hint back" "$("$A" send ann ben p2 x)" "Sent to ben (2 unread, oldest 0 min)."; onB "$B" read ben >/dev/null
 "$A" send --receipt ann ben 'remote ask' x >/dev/null; onB "$B" read ben >/dev/null
 check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to == "ann" and .receipt == "read") | .subject')" "remote ask"; "$A" read ann >/dev/null
