@@ -122,7 +122,7 @@ DESKTOP = "[Desktop Entry]\nType=Application\nName=telex chat\nComment=Chat with
           "Exec={exe}{arg}\nIcon=mail-message-new\nCategories=Network;Chat;\nTerminal=false\n"
 
 CSS = """.bubble.out { color: white; }
-.bubble label { font-size: 15px; line-height: 1.35; } .meta { font-size: 12px; } .tname { font-size: 14px; } .unread { font-weight: bold; }
+.bubble label { font-size: 15px; line-height: 1.25; } .meta { font-size: 12px; } .tname { font-size: 14px; } .unread { font-weight: bold; }
 .side { background-color: mix(@window_bg_color, black, .14); } .you { font-size: 12px; opacity: .55; } .who > button { font-size: 15px; font-weight: 500; padding: 2px 6px; }
 .newchat, .composer { border: none; box-shadow: none; background-color: alpha(currentColor, .07); } .newchat { min-height: 32px; border-radius: 8px; }
 .composer { min-height: 40px; border-radius: 20px; padding: 0 14px; } .count { background-color: #0A84FF; color: white; border-radius: 9px; padding: 0 7px; font-size: 12px; }
@@ -178,11 +178,11 @@ def gui(hidden):
         if not (out and note and (not ok or "(new name;" in note)): return Row(out, top, card)
         return Row(out, top, card, Gtk.Label(label=note, wrap=True, xalign=1, css_classes=["meta", "error" if not ok else "warning" if "(new name;" in note else "dim-label"]))
 
-    class Card(Gtk.Box):               # the bubble and its tail as one outline, fitted (under 0.1 px) to an iMessage screenshot scaled to our 41 px line: the side curves in 11 px over the last 20, then a lobe hangs 7 px below and scoops back to the bottom 22 px in
+    class Card(Gtk.Box):               # the bubble and its tail as one outline, fitted (under 0.1 px) to an iMessage screenshot scaled to our 39 px line: the side curves in 10 px over the last 19, then a lobe hangs 6.6 px below and scoops back to the bottom 21 px in
         def __init__(self, out): super().__init__(css_classes=["bubble", "out" if out else "in"], margin_bottom=7); self.out = out
         def do_snapshot(self, snap):
             w, h, r = self.get_width(), self.get_height(), 18; x = (lambda v: w + v) if self.out else (lambda v: -v); b = Gsk.PathBuilder.new()   # x: offset from the outer side
-            b.move_to(x(r - w), 0); b.line_to(x(-r), 0); b.conic_to(x(0), 0, x(0), r, .7071); b.line_to(x(0), h - 20.2); b.cubic_to(x(0), h - 7.2, x(-10.8), h - 4, x(-10.8), h); b.cubic_to(x(-10.8), h + 4.5, x(-6.5), h + 6, x(-9.4), h + 6.9); b.cubic_to(x(-13), h + 6.5, x(-19), h + 1, x(-22), h)
+            b.move_to(x(r - w), 0); b.line_to(x(-r), 0); b.conic_to(x(0), 0, x(0), r, .7071); b.line_to(x(0), h - 19.21); b.cubic_to(x(0), h - 6.85, x(-10.27), h - 3.8, x(-10.27), h); b.cubic_to(x(-10.27), h + 4.28, x(-6.18), h + 5.71, x(-8.94), h + 6.56); b.cubic_to(x(-12.37), h + 6.18, x(-18.07), h + 0.95, x(-20.93), h)
             b.line_to(x(r - w), h); b.conic_to(x(-w), h, x(-w), h - r, .7071); b.line_to(x(-w), r); b.conic_to(x(-w), 0, x(r - w), 0, .7071); b.close(); c = Gdk.RGBA(); c.parse("#0A84FF" if self.out else state["in"]); snap.append_fill(b.to_path(), Gsk.FillRule.WINDING, c); Gtk.Widget.do_snapshot(self, snap)
 
     class Row(Gtk.Widget):             # one message: bubble over status line, each as wide as its text (max 90%), hugging its side
