@@ -44,6 +44,7 @@ def when(ts):                          # telex stamps are UTC: (local time, "Tod
 def key(e): return e["ts"], e["from"], e["to"], e["body"]
 def own(): return [ME] + (NAMES.read_text().split() if NAMES.exists() else [])
 def seen(): return {n for e in room() + history() for n in (e["from"], e["to"])} - {"telex"}
+def tally(unread, new, me, sel): unread.update((e["to"], e["from"]) for e in new if (e["to"], e["from"]) != (me, sel))   # the open thread never counts, focused or not
 
 
 def history(): return jsonl(HIST)
@@ -263,10 +264,9 @@ def gui(hidden):
             except Exception: sys.excepthook(*sys.exc_info())
 
     def arrived(new, read):
-        new = [e for e in new if e.get("receipt") != "read"]; log.extend(new); active, mine = win.is_active(), own()
+        new = [e for e in new if e.get("receipt") != "read"]; log.extend(new); active, mine = win.is_active(), own(); tally(unread, new, state["me"], state["sel"])
         for e in log: key(e) in read and e.update(read=True)
         for e in new:
-            if not (active and (e["to"], e["from"]) == (state["me"], state["sel"])): unread[(e["to"], e["from"])] += 1
             if e["to"] in mine and not active: n = Gio.Notification.new(e["from"]); n.set_body(e["subject"] or e["body"][:80]); app.send_notification(None, n)
         if new: show_threads()
         if any({e["from"], e["to"]} == {state["me"], state["sel"]} for e in new) or any({k[1], k[2]} == {state["me"], state["sel"]} for k in read): show_msgs()

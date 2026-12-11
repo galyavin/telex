@@ -88,6 +88,8 @@ subprocess.run([str(chat.TELEX), "send", "--receipt", "amy", "founder", "asks ba
 subprocess.run([str(chat.TELEX), "send", "--receipt", "founder", "amy", "typed in a terminal", "z"], check=True, capture_output=True)
 check("the tap saves a send that asks for a receipt", [e["subject"] for e in chat.tap()], ["asks back", "typed in a terminal"])
 chat.telex("read", "amy"); got = chat.ingest(); check("a receipt flips a send made outside the app", chat.receipts(got) and [e.get("read") for e in chat.history() if e["subject"] == "typed in a terminal"], [True])
+u = collections.Counter(); chat.tally(u, [{"to": "founder", "from": "amy"}, {"to": "founder", "from": "bob"}], "founder", "amy")
+check("window unfocused: mail to the open thread gives no count, to another thread one", dict(u), {("founder", "bob"): 1})
 shutil.rmtree(tmp)
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
