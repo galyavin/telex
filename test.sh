@@ -28,6 +28,7 @@ case "$1" in
   -p) echo "$(pwd -P) session=${CLAUDE_CODE_SESSION_ID:-} $*" >> "$HOME/wakes"   # env -i keeps HOME, USER, PATH, TELEX_DIR
       for a in "$@"; do n="$a"; done; sleep 0.3; [ -f "$HOME/noread" ] || eval "${n##*Run: }" >/dev/null 2>&1   # the notice is the last argument
       echo "{\"session_id\":\"$3\"}" | CLAUDE_CODE_ENTRYPOINT=sdk-cli perl -e 'alarm 3; exec @ARGV' "$TELEX_DIR/telex" listen >/dev/null 2>&1; echo $? >> "$HOME/hook-rc"   # the turn's Stop hook
+      [ "$(cat "$HOME/after" 2>/dev/null)" = 31 ] && { perl -MPOSIX -e 'setsid; exec "sleep", 32' & trap "kill $!; exit 143" TERM; }   # a background job outside its group, which claude ends on TERM
       sleep "$(cat "$HOME/after" 2>/dev/null || echo 0)" ;;
 esac
 EOF
@@ -221,14 +222,14 @@ rm "$HOME/noread"; "$C" read cap >/dev/null
 mkdir -p "$T/short"; perl -pe 's/\b900\b/1/' "$C" > "$T/short/telex"; chmod +x "$T/short/telex"
 CLAUDE_CODE_SESSION_ID=S-LONG "$C" read lng >/dev/null; echo S-LONG > "$HOME/stopped"; echo 31 > "$HOME/after"; : > "$FAKE_LOG"
 "$T/short/telex" send bob lng x y >/dev/null; sleep 4.5
-check "a turn over the limit is killed and leaves a note for the next" "$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$(rows 'select(.to == "lng") | .from + ": " + .subject')" "3/0/telex: Your headless turn was stopped"
+check "a turn over the limit is killed and leaves a note for the next" "$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 3[12]' | wc -l | tr -d ' ')/$(rows 'select(.to == "lng") | .from + ": " + .subject')" "3/0/telex: Your headless turn was stopped"
 "$C" read lng >/dev/null
 # the session is opened during a drive: its own hook's listener (not the turn's, sdk-cli) stands the drive down, leaves the note and rings
 CLAUDE_CODE_SESSION_ID=S-SD "$C" read sdn >/dev/null; echo S-SD > "$HOME/stopped"; : > "$FAKE_LOG"
 "$C" send bob sdn x y >/dev/null; sleep 0.6; : > "$HOME/stopped"; hookin S-SD | CLAUDE_CODE_ENTRYPOINT=sdk-cli perl -e 'alarm 5; exec @ARGV' "$C" listen; a=$?
 out="$(hookin S-SD | perl -e 'alarm 5; exec @ARGV' "$C" listen 2>&1)"; rc=$?
 check "an opened session's listener stands a drive down and rings; a headless one does not" \
-  "$a/$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$rc/$(echo "$out" | grep -c 'read sdn')/$(rows 'select(.to == "sdn") | .subject')" "0/1/0/2/1/Your headless turn was stopped"
+  "$a/$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 3[12]' | wc -l | tr -d ' ')/$rc/$(echo "$out" | grep -c 'read sdn')/$(rows 'select(.to == "sdn") | .subject')" "0/1/0/2/1/Your headless turn was stopped"
 rm "$HOME/after"; "$C" read sdn >/dev/null
 check "a headless turn's Stop hook exits at once" "$(sort -u "$HOME/hook-rc" | tr '\n' ' ')" "0 "
 

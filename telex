@@ -264,10 +264,10 @@ case "$cmd" in
         sleep 15                                    # busy, waiting for its user, or unknown: ask again later
       else sleep 1; fi
     done ;;
-  _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3, each killed with its process group at 15 min
+  _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3, each stopped with its process group at 15 min (TERM lets claude end its background jobs)
     m="$(grep -hv '"entrypoint":"sdk-cli"' "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | grep -o '"permissionMode":"[A-Za-z]*"' | tail -1 | cut -d'"' -f4)"   # the permission mode the session last ran in outside headless turns: a headless turn does not inherit the app's mode, so without it every write waits for an approval no one can give
     for i in 1 2 3; do cs="$(due "claude:$1")" && [ -n "$cs" ] || break; echo "drive $(ps -o pgid= $$ | tr -d ' ') $cs" > "$DIR/.listen-$1"   # for a listener to stand it down
-      perl -e '$t = shift; if (!($p = fork)) { setpgrp; exec @ARGV } $SIG{ALRM} = $SIG{TERM} = sub { kill "KILL", -$p; exit 124 }; alarm $t; waitpid $p, 0' 900 \
+      perl -e '$t = shift; if (!($p = fork)) { setpgrp; exec @ARGV } $SIG{ALRM} = $SIG{TERM} = sub { kill "TERM", -$p; $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm 5; waitpid $p, 0; kill "KILL", -$p; exit 124 }; alarm $t; waitpid $p, 0' 900 \
         "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1
       [ $? = 124 ] && halt "$cs"
     done; : > "$DIR/.listen-$1" ;;
