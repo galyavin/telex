@@ -209,14 +209,22 @@ check "an unanswerable running check starts no turn and says so" "$(count "$FAKE
 check "the turn survives its launcher's process group being killed" "$(count "$FAKE_LOG")" "1"
 "$C" read sleepy >/dev/null
 
-# mail that lands during a headless turn gets the next one; turns that never read stop after three
+# a drive is one headless turn: mail that lands during it, or a turn that never reads, waits while the session stays stopped
 CLAUDE_CODE_SESSION_ID=S-D "$C" read dora >/dev/null; echo S-D > "$HOME/stopped"; echo 1 > "$HOME/after"; : > "$FAKE_LOG"
 "$C" send bob dora first x >/dev/null; sleep 0.8; out="$("$C" send bob dora follow-up x)"; sleep 3
-check "a follow-up during a headless turn gets the next turn" "$(count "$FAKE_LOG")/$(echo "$out" | grep -c 'started')/$(unread dora)" "2/0/0"
+check "a follow-up during a headless turn waits for the next send" "$(count "$FAKE_LOG")/$(echo "$out" | grep -c 'started')/$(unread dora)" "1/0/1"
 rm "$HOME/after"; CLAUDE_CODE_SESSION_ID=S-CAP "$C" read cap >/dev/null; echo S-CAP > "$HOME/stopped"; touch "$HOME/noread"; : > "$FAKE_LOG"
 "$C" send bob cap x y >/dev/null; sleep 2
-check "headless turns stop after three" "$(count "$FAKE_LOG")" "3"
-rm "$HOME/noread"; "$C" read cap >/dev/null; : > "$HOME/stopped"
+check "a turn that never reads gets no second one" "$(count "$FAKE_LOG")" "1"
+"$C" read cap >/dev/null
+# a turn still running at the limit (900 s, 1 s in this copy) is killed with its process group and leaves a note; the session opened meanwhile: its hook waited and rings
+mkdir -p "$T/short"; perl -pe 's/\b900\b/1/' "$C" > "$T/short/telex"; chmod +x "$T/short/telex"
+CLAUDE_CODE_SESSION_ID=S-LONG "$C" read lng >/dev/null; echo S-LONG > "$HOME/stopped"; echo 31 > "$HOME/after"; : > "$FAKE_LOG"
+"$T/short/telex" send bob lng x y >/dev/null; sleep 0.5; : > "$HOME/stopped"; out="$(hookin S-LONG | perl -e 'alarm 5; exec @ARGV' "$C" listen 2>&1)"; rc=$?
+check "a drive over the limit is killed, leaves a note, and the waiting listener rings" \
+  "$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$(rows 'select(.from == "telex" and .to == "lng") | .subject')/$rc/$(echo "$out" | grep -c 'read lng')" \
+  "1/0/Your headless turn was stopped at 15 min/2/1"
+rm "$HOME/after" "$HOME/noread"; "$C" read lng >/dev/null; : > "$HOME/stopped"
 check "a headless turn's Stop hook exits at once" "$(sort -u "$HOME/hook-rc" | tr '\n' ' ')" "0 "
 
 # pushed wakes go out when unread mail goes from none to some, or when the last real wake is over 10 minutes old

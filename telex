@@ -163,9 +163,10 @@ case "$cmd" in
     { rq="$(locked _read "$1" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
     grep . <<<"$rq" | while IFS= read -r r; do "$0" send --receipt=read "$1" "$(jq -r .from <<<"$r")" "$(jq -r .subject <<<"$r")" </dev/null >/dev/null 2>&1; done ;;
   listen)
-    sid="$(jq -r '.session_id // empty' 2>/dev/null)"
+    sid="$(jq -r '.session_id // empty' 2>/dev/null)"; f="$DIR/.listen-$sid"
     [ -n "$sid" ] && grep -qF "claude:$sid" "$LOG" 2>/dev/null || exit 0      # non-members leave fast
-    "${TRY[@]}" "$DIR/.listen-$sid" "$0" _listen "$sid"                 # one listener per session
+    [ -z "${TELEX_DRIVE:-}" ] && [ "$(cat "$f" 2>/dev/null)" = drive ] && "${WAIT[@]}" "$f" true   # a headless turn has it (not this one's own hook): wait it out, at most 15 min
+    "${TRY[@]}" "$f" "$0" _listen "$sid"                                # one listener per session
     rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)
     src="$(dirname "$(realpath "$0")")"; room
@@ -231,6 +232,7 @@ case "$cmd" in
     echo "telex removed."; exit 0 ;;
 
   _join) register "$1" "${2:-}" ;;
+  _append) append "$1" ;;
   _send)                              # args: recipient, its session id, the line, sender, [its machine]. Skip the wake only while a queued Codex notice
                                       # (under 10 minutes old) still covers mail that was already waiting; a Claude wake checks its lock
     register "$4" "${5:-}"
@@ -249,7 +251,7 @@ case "$cmd" in
     if [ "$left" -gt 0 ]; then echo "$left more unread. Run the same command again now."; fi ;;
   _listen)                            # rings once this session is idle and one of its names has unread mail
     sid="$1"; lsize=-1; stamp="$DIR/.listen-$sid"
-    touch -r "$0" "$stamp"                          # remember this script's date: a reinstall gives it a newer one
+    : > "$stamp"; touch -r "$0" "$stamp"            # no drive mark; remember this script's date: a reinstall gives it a newer one
     while :; do
       [ "$0" -nt "$stamp" ] && exec "$0" _listen "$sid"   # telex was upgraded: carry on in the new code, still holding the lock;
                                                     # keep `_listen <session id>` stable: old listeners restart into new code with it
@@ -262,12 +264,13 @@ case "$cmd" in
         sleep 15                                    # busy, waiting for its user, or unknown: ask again later
       else sleep 1; fi
     done ;;
-  _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3
+  _drive)                             # under the session's lock, marked "drive": one headless turn if one of its names has unread mail; at 15 min it and its process group are killed
     m="$(grep -hv '"entrypoint":"sdk-cli"' "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | grep -o '"permissionMode":"[A-Za-z]*"' | tail -1 | cut -d'"' -f4)"   # the permission mode the session last ran in outside headless turns: a headless turn does not inherit the app's mode, so without it every write waits for an approval no one can give
-    for i in 1 2 3; do
-      cs="$(due "claude:$1")"; [ -n "$cs" ] || exit 0
-      "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1 || exit 0
-    done ;;
+    cs="$(due "claude:$1")" && [ -n "$cs" ] || exit 0; echo drive > "$DIR/.listen-$1"
+    TELEX_DRIVE=1 perl -e '$t = shift; if (!($p = fork)) { setpgrp; exec @ARGV } $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t; waitpid $p, 0' 900 \
+      "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1
+    [ $? = 124 ] && locked _append "$(line telex "$cs" "Your headless turn was stopped at 15 min" "Continue where it stopped.")"   # no wake: a waiting listener rings
+    : > "$DIR/.listen-$1" ;;
   _bell)                              # for the Pi extension and the Antigravity Stop hook: the notice for the strongest unread mail on any of this session's names (Interrupt > Urgent > New), then a key that changes with each new one
     lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))]|select(length>0)|(map([(.subject|if startswith("INTERRUPT:") then 2 elif startswith("URGENT:") then 1 else 0 end),.to])|max) as $s|"\(["New","Urgent","Interrupt"][$s[0]]) telex. Run: \($c) read \($s[1])\n\(length) \(.[-1].ts)"' ;;
   *) usage ;;
