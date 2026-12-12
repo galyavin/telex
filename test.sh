@@ -3,7 +3,7 @@
 set -u
 SRC="$(cd "$(dirname "$0")" && pwd -P)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export HOME="$T/home" TELEX_DIR="$T/home/.telex"; unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_CODE_EXECPATH PI_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_LS_ADDRESS ANTIGRAVITY_CSRF_TOKEN
+export HOME="$T/home" TELEX_DIR="$T/home/.telex"; unset CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID CLAUDE_CODE_EXECPATH PI_SESSION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_LS_ADDRESS ANTIGRAVITY_CSRF_TOKEN
 mkdir -p "$HOME/.claude" "$HOME/.pi/agent" "$HOME/.gemini/config" "$T/bin"; C="$SRC/telex"; LOG="$TELEX_DIR/telex.jsonl"
 fails=0
 count() { wc -l < "${1:-/dev/stdin}" | tr -d ' '; }          # lines in a file, or on stdin
@@ -27,7 +27,7 @@ case "$1" in
   auth) printf '{"loggedIn":%s}\n' "$(cat "$HOME/loggedin" 2>/dev/null || echo true)" ;;
   -p) echo "$(pwd -P) session=${CLAUDE_CODE_SESSION_ID:-} $*" >> "$HOME/wakes"   # env -i keeps HOME, USER, PATH, TELEX_DIR
       for a in "$@"; do n="$a"; done; sleep 0.3; [ -f "$HOME/noread" ] || eval "${n##*Run: }" >/dev/null 2>&1   # the notice is the last argument
-      echo "{\"session_id\":\"$3\"}" | perl -e 'alarm 3; exec @ARGV' "$TELEX_DIR/telex" listen >/dev/null 2>&1; echo $? >> "$HOME/hook-rc"   # the turn's Stop hook
+      echo "{\"session_id\":\"$3\"}" | CLAUDE_CODE_ENTRYPOINT=sdk-cli perl -e 'alarm 3; exec @ARGV' "$TELEX_DIR/telex" listen >/dev/null 2>&1; echo $? >> "$HOME/hook-rc"   # the turn's Stop hook
       sleep "$(cat "$HOME/after" 2>/dev/null || echo 0)" ;;
 esac
 EOF
@@ -209,28 +209,27 @@ check "an unanswerable running check starts no turn and says so" "$(count "$FAKE
 check "the turn survives its launcher's process group being killed" "$(count "$FAKE_LOG")" "1"
 "$C" read sleepy >/dev/null
 
-# a drive is one headless turn: mail that lands during it, or a turn that never reads, waits while the session stays stopped
+# mail that lands during a headless turn gets the next one (the sender is told the turn is busy); turns that never read stop after three
 CLAUDE_CODE_SESSION_ID=S-D "$C" read dora >/dev/null; echo S-D > "$HOME/stopped"; echo 1 > "$HOME/after"; : > "$FAKE_LOG"
 "$C" send bob dora first x >/dev/null; sleep 0.8; out="$("$C" send bob dora follow-up x)"; sleep 3
-check "a follow-up during a headless turn waits for the next send, and says so" "$(count "$FAKE_LOG")/$(echo "$out" | grep -c 'busy with a headless turn')/$(unread dora)" "1/1/1"
+check "a follow-up during a headless turn gets the next turn" "$(count "$FAKE_LOG")/$(echo "$out" | grep -c 'busy with a headless turn')/$(unread dora)" "2/1/0"
 rm "$HOME/after"; CLAUDE_CODE_SESSION_ID=S-CAP "$C" read cap >/dev/null; echo S-CAP > "$HOME/stopped"; touch "$HOME/noread"; : > "$FAKE_LOG"
 "$C" send bob cap x y >/dev/null; sleep 2
-check "a turn that never reads gets no second one" "$(count "$FAKE_LOG")" "1"
-"$C" read cap >/dev/null
-# a turn still running at the limit (900 s, 1 s in this copy) is killed with its process group and leaves a note; the session opened meanwhile: its hook waited and rings
+check "headless turns stop after three" "$(count "$FAKE_LOG")" "3"
+rm "$HOME/noread"; "$C" read cap >/dev/null
+# a turn still running at the limit (900 s, 1 s in this copy) is killed with its process group; its note is the next turn's mail
 mkdir -p "$T/short"; perl -pe 's/\b900\b/1/' "$C" > "$T/short/telex"; chmod +x "$T/short/telex"
 CLAUDE_CODE_SESSION_ID=S-LONG "$C" read lng >/dev/null; echo S-LONG > "$HOME/stopped"; echo 31 > "$HOME/after"; : > "$FAKE_LOG"
-"$T/short/telex" send bob lng x y >/dev/null; sleep 0.5; : > "$HOME/stopped"; out="$(hookin S-LONG | perl -e 'alarm 5; exec @ARGV' "$C" listen 2>&1)"; rc=$?
-check "a drive over the limit is killed, leaves a note, and the waiting listener rings" \
-  "$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$(rows 'select(.from == "telex" and .to == "lng") | .subject')/$rc/$(echo "$out" | grep -c 'read lng')" \
-  "1/0/Your headless turn was stopped at 15 min/2/1"
-rm "$HOME/after" "$HOME/noread"; "$C" read lng >/dev/null; : > "$HOME/stopped"
-# a session opened during a drive: of its hooks' listeners the first rings when the drive ends, with what came meanwhile; the others leave
-CLAUDE_CODE_SESSION_ID=S-RNG "$C" read rng >/dev/null; echo S-RNG > "$HOME/stopped"; echo 1 > "$HOME/after"; : > "$FAKE_LOG"
-"$C" send bob rng first x >/dev/null; sleep 0.5; : > "$HOME/stopped"
-for i in 1 2; do ( hookin S-RNG | perl -e 'alarm 6; exec @ARGV' "$C" listen > "$T/rng$i" 2>&1; echo $? >> "$T/rng$i" ) & done; "$C" send bob rng meanwhile x >/dev/null; wait
-check "a hook listener started during a drive rings the running session when it ends" "$(count "$FAKE_LOG")/$(cat "$T/rng1" "$T/rng2" | grep -c 'read rng')/$(tail -qn1 "$T/rng1" "$T/rng2" | sort | tr '\n' ' ')" "1/1/0 2 "
-rm "$HOME/after"; "$C" read rng >/dev/null
+"$T/short/telex" send bob lng x y >/dev/null; sleep 4.5
+check "a turn over the limit is killed and leaves a note for the next" "$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$(rows 'select(.to == "lng") | .from + ": " + .subject')" "3/0/telex: Your headless turn was stopped"
+"$C" read lng >/dev/null
+# the session is opened during a drive: its own hook's listener (not the turn's, sdk-cli) stands the drive down, leaves the note and rings
+CLAUDE_CODE_SESSION_ID=S-SD "$C" read sdn >/dev/null; echo S-SD > "$HOME/stopped"; : > "$FAKE_LOG"
+"$C" send bob sdn x y >/dev/null; sleep 0.6; : > "$HOME/stopped"; hookin S-SD | CLAUDE_CODE_ENTRYPOINT=sdk-cli perl -e 'alarm 5; exec @ARGV' "$C" listen; a=$?
+out="$(hookin S-SD | perl -e 'alarm 5; exec @ARGV' "$C" listen 2>&1)"; rc=$?
+check "an opened session's listener stands a drive down and rings; a headless one does not" \
+  "$a/$(count "$FAKE_LOG")/$(pgrep -fx 'sleep 31' | wc -l | tr -d ' ')/$rc/$(echo "$out" | grep -c 'read sdn')/$(rows 'select(.to == "sdn") | .subject')" "0/1/0/2/1/Your headless turn was stopped"
+rm "$HOME/after"; "$C" read sdn >/dev/null
 check "a headless turn's Stop hook exits at once" "$(sort -u "$HOME/hook-rc" | tr '\n' ' ')" "0 "
 
 # pushed wakes go out when unread mail goes from none to some, or when the last real wake is over 10 minutes old
