@@ -85,7 +85,7 @@ wake_claude() {                    # a stopped Claude session gets headless turn
   local name="$1" sid="$2" cl cwd self st f n p; st="$(status_of "$sid")"; f=("$HOME"/.claude/projects/*/"$sid".jsonl)
   [ "$st" = stopped ] && [ -f "$f" ] && n="$(grep -lE "\"id\":\"$sid\",\"via\":\"(clear|compact)\"" "${f%/*}"/*.jsonl | grep -vxF "$f" | head -1)" \
     && n="${n##*/}" && n="${n%.jsonl}" && [ -n "$n" ] && { locked _join "$name" "claude:$n"; wake_claude "$name" "$n"; return; }   # /clear or compaction moved it to a new session (only in its folder; a /resume is not one)
-  "${TRY[@]}" "$DIR/.listen-$sid" true || { [ "$st" != stopped ] || echo "$name's session was stopped; a turn for it is on the way."; return 1; }   # a listener or a headless drive already has it: either wakes it
+  "${TRY[@]}" "$DIR/.listen-$sid" true || { [ "$st" != stopped ] || { [ "$(cat "$DIR/.listen-$sid" 2>/dev/null)" = drive ] && echo "$name's session is busy with a headless turn; it gets this when it next runs." || echo "$name's session was stopped; a turn for it is on the way."; }; return 1; }   # a listener or a headless drive already has it: either wakes it
   cl="$(claude_bin)"; self="$(realpath "$0")"; p="$PATH"; [ "$CMD" = telex ] && p="$HOME/.local/bin:$p"
   case "$st" in
     stopped) ;;                                           # only a real session list may say "stopped"
@@ -165,7 +165,7 @@ case "$cmd" in
   listen)
     sid="$(jq -r '.session_id // empty' 2>/dev/null)"; f="$DIR/.listen-$sid"
     [ -n "$sid" ] && grep -qF "claude:$sid" "$LOG" 2>/dev/null || exit 0      # non-members leave fast
-    [ -z "${TELEX_DRIVE:-}" ] && [ "$(cat "$f" 2>/dev/null)" = drive ] && "${WAIT[@]}" "$f" true   # a headless turn has it (not this one's own hook): wait it out, at most 15 min
+    while [ -z "${TELEX_DRIVE:-}" ] && [ "$(cat "$f" 2>/dev/null)" = drive ] && ! "${TRY[@]}" "$f" true; do sleep 1; done   # a headless turn has it (not this one's own hook): wait it out (15 min at most); then the first to listen wins
     "${TRY[@]}" "$f" "$0" _listen "$sid"                                # one listener per session
     rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)
