@@ -76,10 +76,11 @@ status_of() {                      # idle, busy, waiting, stopped (not listed) o
   (cd / && "$(claude_bin)" agents --json) 2>/dev/null \
     | jq -r --arg s "$1" 'select(type == "array") | first(.[] | select(.sessionId == $s) | .status // "idle") // "stopped"' 2>/dev/null \
     | grep . || echo unknown; }                  # anything but a real session list prints nothing, which reads as unknown
-wake_codex() {                     # the .wake file marks a notice already queued: Codex has no lock to tell us
-  local name="$1" sid="$2" cx err; cx="$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex)"
+wake_codex() {                     # one notice per thread: skip while one waits in Codex's queue and the thread is loaded (its writer lock held), so it runs at the turn's end
+  local name="$1" sid="$2" cx err l="$HOME/.codex/thread-writer-locks/$2.lock"; cx="$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex)"
+  sqlite3 -readonly "$HOME/.codex/queue_1.sqlite" "select thread_id from queued_items where payload_json like '%New telex. Run: %'" 2>/dev/null | grep -qxF "$sid" && [ -f "$l" ] && ! "${TRY[@]}" "$l" true && return
   env $(compgen -e | sed -nE 's/^(CLAUDE|PI_|ANTIGRAVITY_)/-u &/p') "$cx" app-server daemon start >/dev/null 2>&1   # an unloaded thread resumes only through this daemon (safe to start twice); it lives for days and its threads inherit this env, so no agent vars (session ids, messaging sockets)
-  err="$("$cx" queue --remote unix:// --thread "$sid" --message "$(notice "$name")" --resume 2>&1 >/dev/null)" && [[ -z "$err" || "$err" == *"active writer"* ]] && touch "$DIR/.wake-$sid" \
+  err="$("$cx" queue --remote unix:// --thread "$sid" --message "$(notice "$name")" --resume 2>&1 >/dev/null)" && [[ -z "$err" || "$err" == *"active writer"* ]] \
     || echo "Could not wake $name in Codex; the mail waits."   # a queued-but-not-resumed message warns on stderr yet exits 0; "active writer" = an open app thread runs it itself
 }
 wake_claude() {                    # a stopped Claude session gets headless turns until its mail is read; success = they started
@@ -112,10 +113,9 @@ wake_agy() {                       # Antigravity: a notice only to an idle conve
 deliver() {                        # store "from to line [sender's machine]" here and wake the recipient here
   local target sid due; target="$(session_of "$2")"; sid="${target#*:}"
   [[ "$target" != ts:* ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
-  due="$(locked _send "$2" "$sid" "$3" "$1" "${4:-}")" || exit 1; u="${due#wake}"   # u: " (3 unread, oldest 40 min)" when mail was already waiting
+  u="$(locked _send "$2" "$3" "$1" "${4:-}")" || exit 1   # u: " (3 unread, oldest 40 min)" when mail was already waiting
   if [ -n "$target" ]; then echo "Sent to $2$u."
   else echo "Sent to $2 (new name; it gets this when it first reads)$u. If $2 is on another machine, send to $2@<host>."; fi
-  [[ "$due" == wake* ]] || exit 0
   case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; agy:*) wake_agy "$2" "$sid" ;; esac
   exit 0
 }
@@ -228,16 +228,14 @@ case "$cmd" in
     [ "$DIR" = "$HOME/.telex" ] && [ "$(readlink "$BIN")" = "$DIR/telex" ] && rm "$BIN"
     [ "$DIR" = "$HOME/.telex" ] && remote off
     rm -f "$HOME/.pi/agent/extensions/telex.ts" "$DIR/telex" "$DIR/skill/SKILL.md" \
-      "$DIR/pi/telex.ts" "$DIR"/agy/*.json "$DIR/agy/skills/telex" "$LOG" "$LOG.tmp" "$LOCK" "$DIR"/.listen-* "$DIR"/.wake-*
+      "$DIR/pi/telex.ts" "$DIR"/agy/*.json "$DIR/agy/skills/telex" "$LOG" "$LOG.tmp" "$LOCK" "$DIR"/.listen-*
     rmdir "$DIR/skill" "$DIR/pi" "$DIR/agy/skills" "$DIR/agy" "$DIR" 2>/dev/null
     echo "telex removed."; exit 0 ;;
 
   _join) register "$1" "${2:-}" ;;   _append) append "$1" ;;
-  _send)                              # args: recipient, its session id, the line, sender, [its machine]. Skip the wake only while a queued Codex notice
-                                      # (under 10 minutes old) still covers mail that was already waiting; a Claude wake checks its lock
-    register "$4" "${5:-}"
-    pre="$(unread "$1")"; { [ -z "$(find "$DIR/.wake-$2" -mmin -10 2>/dev/null)" ] || [ -z "$pre" ]; } && printf wake
-    append "$3"; printf '%s\n%s\n' "$pre" "$3" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
+  _send)                              # args: recipient, the line, sender, [its machine]
+    register "$3" "${4:-}"; pre="$(unread "$1")"
+    append "$2"; printf '%s\n%s\n' "$pre" "$2" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
     register "$1"
