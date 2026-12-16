@@ -364,6 +364,14 @@ check "a partial read still refuses; its automatic receipt is sent" \
 W read wk >/dev/null; "$C" read ld >/dev/null; "$C" send --receipt=read ld wk 'Re: x' '' >/dev/null; "$C" send zz wk other x >/dev/null
 check "an unread receipt or mail from someone else does not refuse" "$(W send wk ld 'Re: all' x)" "Sent to ld."
 W read wk >/dev/null; "$C" read ld >/dev/null
+L() { CLAUDE_CODE_SESSION_ID=S-LD "$C" "$@"; }; L send ld wk 'Plan' v1 >/dev/null; W read wk >/dev/null; L send ld wk 'Amend' v2 >/dev/null
+check "a second amendment between reading and resending refuses again; the next read clears it" \
+  "$(W send wk ld 'Re: Plan' x | cut -c1-9)/$(W read wk >/dev/null; W send wk ld 'Re: Plan' x)" "Not sent:/Sent to ld."; L read ld >/dev/null
+"$C" send ld wk 'Q1' x >/dev/null; "$C" send wk ld 'Q2' x >/dev/null
+check "mutual refusals clear after one read each: the notes come from telex" \
+  "$(L send ld wk 'Re: Q2' x | cut -c1-9)/$(W send wk ld 'Re: Q1' x | cut -c1-9)/$(L read ld >/dev/null; L send ld wk 'Re: Q2' x | cut -c1-10)/$(W read wk >/dev/null; W send wk ld 'Re: Q1' x)" \
+  "Not sent:/Not sent:/Sent to wk/Sent to ld."
+W read wk >/dev/null; L read ld >/dev/null
 
 # two machines over Tailscale: each has its own HOME, room and port, and a small server runs `_recv` per connection as launchd and systemd do
 export M1="$HOME" M2="$T/m2"; mkdir -p "$M2/.telex"; B="$M2/.telex/telex"; A="$T/a-telex"
