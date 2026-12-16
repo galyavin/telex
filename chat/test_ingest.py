@@ -55,6 +55,7 @@ check("history is outside the telex folder", str(chat.HIST).startswith(str(tmp /
 os.environ["CLAUDE_CODE_SESSION_ID"] = "test-session"
 chat.telex("read", "founder")
 check("founder is never linked to the calling agent", any(m.get("body") == "claude:test-session" for m in chat.room()), False)
+del os.environ["CLAUDE_CODE_SESSION_ID"]           # the rest sends as session-less agents
 before = chat.history(); gone = sorted({e["from"] for e in before})[0]
 chat.forget("founder", gone)
 check("deleting a chat drops its lines and only those", chat.history(), [e for e in before if e["from"] != gone])
