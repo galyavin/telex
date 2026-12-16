@@ -78,9 +78,9 @@ status_of() {                      # idle, busy, waiting, stopped (not listed) o
   (cd / && "$(claude_bin)" agents --json) 2>/dev/null \
     | jq -r --arg s "$1" 'select(type == "array") | first(.[] | select(.sessionId == $s) | .status // "idle") // "stopped"' 2>/dev/null \
     | grep . || echo unknown; }                  # anything but a real session list prints nothing, which reads as unknown
-wake_codex() {                     # one notice per thread: skip while one waits in Codex's queue and the thread is loaded (its writer lock held), so it runs at the turn's end
+wake_codex() {                     # one notice per (thread, name): skip while this name's notice waits in Codex's queue and the thread is loaded (its writer lock held), so it runs at the turn's end
   local name="$1" sid="$2" cx err l="$HOME/.codex/thread-writer-locks/$2.lock"; cx="$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex)"
-  sqlite3 -readonly "$HOME/.codex/queue_1.sqlite" "select thread_id from queued_items where payload_json like '%New telex. Run: %'" 2>/dev/null | grep -qxF "$sid" && [ -f "$l" ] && ! "${TRY[@]}" "$l" true && return
+  sqlite3 -readonly "$HOME/.codex/queue_1.sqlite" "select thread_id from queued_items where instr(payload_json, '$(notice "$name")\"')" 2>/dev/null | grep -qxF "$sid" && [ -f "$l" ] && ! "${TRY[@]}" "$l" true && return
   env $(compgen -e | sed -nE 's/^(CLAUDE|PI_|ANTIGRAVITY_)/-u &/p') "$cx" app-server daemon start >/dev/null 2>&1   # an unloaded thread resumes only through this daemon (safe to start twice); it lives for days and its threads inherit this env, so no agent vars (session ids, messaging sockets)
   err="$("$cx" queue --remote unix:// --thread "$sid" --message "$(notice "$name")" --resume 2>&1 >/dev/null)" && [[ -z "$err" || "$err" == *"active writer"* ]] \
     || echo "Could not wake $name in Codex; the mail waits."   # a queued-but-not-resumed message warns on stderr yet exits 0; "active writer" = an open app thread runs it itself

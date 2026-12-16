@@ -240,12 +240,15 @@ check "with no Codex queue to read, every send queues a notice" "$(count "$HOME/
 check "a Codex wake queues through the running daemon (--remote)" "$(grep -c "queue --remote unix:// " "$HOME/pushes")" "3"
 lk="$HOME/.codex/thread-writer-locks/T-2.lock"; mkdir -p "${lk%/*}"; : > "$lk"; : > "$HOME/pushes"
 sqlite3 "$HOME/.codex/queue_1.sqlite" "create table queued_items (id, thread_id, payload_json, queue_order, created_at_ms, updated_at_ms);
-  insert into queued_items values ('q1', 'T-2', '{\"UserInput\":{\"content\":[{\"type\":\"text\",\"text\":\"New telex. Run: telex read cx2\"}]}}', 1, 0, 0)"
+  insert into queued_items values ('q1', 'T-2', '{\"UserInput\":{\"content\":[{\"type\":\"text\",\"text\":\"New telex. Run: ~/.telex/telex read cx2\"}]}}', 1, 0, 0)"
 perl -MFcntl=:flock -e 'open F, ">>", shift; flock F, LOCK_EX; sleep 3' "$lk" & sleep 0.5
 FAKE_CODEX_RC=0 "$C" send bob cx2 held x >/dev/null; wait; FAKE_CODEX_RC=0 "$C" send bob cx2 free x >/dev/null
 CODEX_THREAD_ID=T-4 "$C" read cx4 >/dev/null; : > "${lk%/*}/T-4.lock"; perl -MFcntl=:flock -e 'open F, ">>", shift; flock F, LOCK_EX; sleep 2' "${lk%/*}/T-4.lock" & sleep 0.5
 FAKE_CODEX_RC=0 "$C" send bob cx4 other x >/dev/null; wait
 check "a waiting notice skips the queue only while its thread's lock is held" "$(cut -d" " -f6 "$HOME/pushes" | tr '\n' ' ')" "T-2 T-4 "
+CODEX_THREAD_ID=T-2 "$C" read cx2b >/dev/null; : > "$HOME/pushes"; perl -MFcntl=:flock -e 'open F, ">>", shift; flock F, LOCK_EX; sleep 3' "$lk" & sleep 0.5
+FAKE_CODEX_RC=0 "$C" send bob cx2b new x >/dev/null; FAKE_CODEX_RC=0 "$C" send bob cx2 again x >/dev/null; wait
+check "a waiting notice for one name on a thread does not hold back another name's" "$(grep -c 'read cx2b' "$HOME/pushes")/$(count "$HOME/pushes")" "1/1"; "$C" read cx2b >/dev/null
 "$C" read cx2 >/dev/null; "$C" read cx4 >/dev/null
 CODEX_THREAD_ID=T-3 "$C" read cx3 >/dev/null; FAKE_CODEX_RC=0 FAKE_CODEX_WARN="thread already has an active writer (code -32600)" "$C" send cxs cx3 open x | grep -c 'Could not wake' > "$T/aw"; "$C" read cx3 >/dev/null; out="$(CLAUDE_CODE_SESSION_ID=S-C CLAUDECODE=1 CLAUDE_CODE_MESSAGING_TOKEN=t PI_CODING_AGENT=1 ANTIGRAVITY_CSRF_TOKEN=t FAKE_CODEX_RC=0 FAKE_CODEX_WARN=1 "$C" send cxs cx3 hi x)"
 check "a Codex queue that warns is not a wake (but an active writer is); the daemon starts with no agent vars" \
