@@ -349,6 +349,22 @@ check "a read receipt: one per asking message, to its sender, empty, same subjec
 out="$("$C" read rq1)"; check "a receipt reads as one: '--- receipt from'" "$(echo "$out" | head -1 | cut -d' ' -f1-4)" "--- receipt from rq2"
 check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | count)" "0"
 
+# an agent's send is refused while mail from its recipient waits unread for it: the sender gets a note instead; receipts and session-less senders pass
+: > "$HOME/stopped"; W() { CLAUDE_CODE_SESSION_ID=S-WK "$C" "$@"; }; W read wk >/dev/null; CLAUDE_CODE_SESSION_ID=S-LD "$C" read ld >/dev/null
+"$C" send ld wk 'New work' 'do B instead'; out="$(W send wk ld 'Re: old work' 'A is done')"; rc=$?
+check "a reply over unread mail from its recipient is refused, and the sender gets a note" \
+  "$rc/$out/$(rows 'select(.from == "wk" and .to == "ld")' | count)/$(rows 'select(.from == "telex" and .to == "wk") | .subject + ": " + .body')" \
+  "1/Not sent: ld wrote to you since. Run telex read wk, then resend if it still holds./0/Not sent to ld: Re: old work: ld wrote to you since. Read, then resend."
+W read wk >/dev/null; check "after reading, the resend goes" "$(W send wk ld 'Re: new work' 'B is done')" "Sent to ld."
+"$C" send ld wk 'Correction' 'C, not B' >/dev/null; check "a late correction blocks the reply" "$(W send wk ld 'Re: B' done | cut -c1-9)" "Not sent:"
+check "a sender with no agent session is never refused" "$("$C" send wk ld 'from the chat' x)" "Sent to ld (2 unread, oldest 0 min)."; W read wk >/dev/null
+big="$(head -c 7000 /dev/zero | tr '\0' x)"; "$C" send --receipt ld wk one "$big" >/dev/null; "$C" send ld wk two "$big" >/dev/null; W read wk >/dev/null
+check "a partial read still refuses; its automatic receipt is sent" \
+  "$(W send wk ld 'Re: one' x | cut -c1-9)/$(rows 'select(.to == "ld" and .receipt == "read") | .subject')" "Not sent:/one"
+W read wk >/dev/null; "$C" read ld >/dev/null; "$C" send --receipt=read ld wk 'Re: x' '' >/dev/null; "$C" send zz wk other x >/dev/null
+check "an unread receipt or mail from someone else does not refuse" "$(W send wk ld 'Re: all' x)" "Sent to ld."
+W read wk >/dev/null; "$C" read ld >/dev/null
+
 # two machines over Tailscale: each has its own HOME, room and port, and a small server runs `_recv` per connection as launchd and systemd do
 export M1="$HOME" M2="$T/m2"; mkdir -p "$M2/.telex"; B="$M2/.telex/telex"; A="$T/a-telex"
 read -r P1 P2 P3 < <(perl -MIO::Socket::INET -e 'my @s = map { IO::Socket::INET->new(LocalAddr => "127.0.0.1", Listen => 1) } 1..3; print join(" ", map { $_->sockport } @s), "\n"')
@@ -372,6 +388,8 @@ CLAUDE_CODE_SESSION_ID=S-OLDBEN "$A" read ben >/dev/null; onB CLAUDE_CODE_SESSIO
 "$A" send ann ben 'plain again' 'third' >/dev/null       # ben moved to M2: its send there replaces the stale local link here, and plain-name mail follows
 check "a name that moved machines: its send replaces the stale local link, and mail follows it" "$(route "$M1/.telex" ben)/$(onB "$B" read ben | grep -c '^third$')" "ts:127.0.0.1/1"
 "$A" send ann ben p1 x >/dev/null; check "a remote sender gets the unread hint back" "$("$A" send ann ben p2 x)" "Sent to ben (2 unread, oldest 0 min)."; onB "$B" read ben >/dev/null
+onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben ann 'Stop' 'hold on' >/dev/null; out="$(CLAUDE_CODE_SESSION_ID=S-ANN "$A" send ann ben 'Re: plan' go)"
+check "a reply to another machine is refused here, before it leaves" "$(echo "$out" | cut -c1-9)/$(onB "$B" read ben | grep -c 'Re: plan')" "Not sent:/0"; "$A" read ann >/dev/null
 "$A" send --receipt ann ben 'remote ask' x >/dev/null; onB "$B" read ben >/dev/null
 check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to == "ann" and .receipt == "read") | .subject')" "remote ask"; "$A" read ann >/dev/null
 "$A" send ann ben@m2host quoting "it's \"q\" \$HOME \`id\` ; & * ünï
@@ -403,7 +421,7 @@ check "a recipient that lives elsewhere is refused, nothing stored, no forwardin
   "$("$A" send ann zed@m2host loop x | grep -c 'zed is not on this machine')/$(grep -c '"to":"zed"' "$M2/.telex/telex.jsonl")" "1/0"
 : > "$FAKE_LOG"; echo S-NEW > "$HOME/stopped"; onB "$B" read ben >/dev/null
 CLAUDE_CODE_SESSION_ID=S-NEW "$A" send newbie ben@m2host hello x >/dev/null
-out="$(onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben newbie 'Re: hello' back)"; sleep 1.5
+onB "$B" read ben >/dev/null; out="$(onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben newbie 'Re: hello' back)"; sleep 1.5
 check "a sender that only sent is linked, and the reply wakes it" \
   "$(echo "$out" | grep -c 'new name')/$(grep -c -- '--resume S-NEW' "$FAKE_LOG")" "0/1"
 : > "$HOME/stopped"; : > "$FAKE_LOG"

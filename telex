@@ -38,8 +38,10 @@ room() { mkdir -p "$DIR" && touch "$LOG" || die "cannot write $LOG (an agent san
 if command -v lockf >/dev/null 2>&1; then WAIT=(lockf -k); TRY=(lockf -s -k -t 0)    # macOS; Linux has flock. Both keep the lock file;
 else WAIT=(flock); TRY=(flock -n -o -E 75); fi                                    # TRY gives up at once with exit 75 when the lock is held; -o: as lockf, its command does not hold it
 locked() { "${WAIT[@]}" "$LOCK" "$0" "$@"; }
-append() { printf '%s\n' "$1" >> "$LOG"; }
-notice() { echo "New telex. Run: $CMD read $1"; }
+append() { printf '%s\n' "$1" >> "$LOG"; };   notice() { echo "New telex. Run: $CMD read $1"; }
+stale() {                          # under the lock: an agent's send ($1 to $2, receipt $3, subject $4) while mail from $2 waits unread for $1 is refused; $1 gets a note
+  [ "$(here)" != none ] && [ "$3" != read ] && [ -n "$(lines -c --arg s "$1" --arg r "$2" 'inputs | fromjson? | select(.to == $s and .from == $r and .receipt != "read")')" ] || return 1
+  append "$(line telex "$1" "Not sent to $2: $4" "$2 wrote to you since. Read, then resend.")"; echo "Not sent: $2 wrote to you since. Run $CMD read $1, then resend if it still holds."; }
 halt() { locked _append "$(line telex "$1" "Your headless turn was stopped" "Headless turns cannot wait on background work. Reply now with what you have and when to check back.")"; }   # no wake: the next round or the listener rings it
 
 line() { jq -cn --arg f "$1" --arg t "$2" --arg s "$3" --arg b "$4" --arg r "${5:-}" \
@@ -113,7 +115,7 @@ wake_agy() {                       # Antigravity: a notice only to an idle conve
 deliver() {                        # store "from to line [sender's machine]" here and wake the recipient here
   local target sid due; target="$(session_of "$2")"; sid="${target#*:}"
   [[ "$target" != ts:* ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
-  u="$(locked _send "$2" "$3" "$1" "${4:-}")" || exit 1   # u: " (3 unread, oldest 40 min)" when mail was already waiting
+  u="$(locked _send "$2" "$3" "$1" "${4:-}")" || { grep . <<<"$u"; exit 1; }   # u: " (3 unread, oldest 40 min)" when mail was already waiting, or why not sent
   if [ -n "$target" ]; then echo "Sent to $2$u."
   else echo "Sent to $2 (new name; it gets this when it first reads)$u. If $2 is on another machine, send to $2@<host>."; fi
   case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; agy:*) wake_agy "$2" "$sid" ;; esac
@@ -145,7 +147,7 @@ case "$cmd" in
     set -- "$(lower "$1")" "$(lower "${2%%@*}")" "${@:3}"; valid "$1"; valid "$2"; room
     [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
     msg="$(line "$1" "$2" "$3" "${*:4}" "$rc")"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
-    locked _join "$1"                 # link the sender here as a local send would, so the reply can wake it
+    locked _stale "$1" "$2" "$rc" "$3" && exit 1; locked _join "$1"   # checked here, before it leaves; link the sender here as a local send would, so the reply can wake it
     ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 0; }
     out="$(perl -MIO::Socket::INET -e '$SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { die "timed out\n" }; $| = 1; alarm 5;
       my $s = eval { IO::Socket::INET->new("$ARGV[0]:$ARGV[1]") }; my $why = $@ || "$!\n"; if (!$s) { print $why; exit 1 }
@@ -232,9 +234,9 @@ case "$cmd" in
     rmdir "$DIR/skill" "$DIR/pi" "$DIR/agy/skills" "$DIR/agy" "$DIR" 2>/dev/null
     echo "telex removed."; exit 0 ;;
 
-  _join) register "$1" "${2:-}" ;;   _append) append "$1" ;;
+  _join) register "$1" "${2:-}" ;;   _append) append "$1" ;;   _stale) stale "$@" ;;
   _send)                              # args: recipient, the line, sender, [its machine]
-    register "$3" "${4:-}"; pre="$(unread "$1")"
+    stale "$3" "$1" "$(jq -r '.receipt // empty' <<<"$2")" "$(jq -r .subject <<<"$2")" && exit 1; register "$3" "${4:-}"; pre="$(unread "$1")"
     append "$2"; printf '%s\n%s\n' "$pre" "$2" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
