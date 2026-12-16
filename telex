@@ -94,7 +94,7 @@ wake_claude() {                    # a stopped Claude session gets headless turn
   case "$st" in
     stopped) ;;                                           # only a real session list may say "stopped"
     unknown) echo "Couldn't check whether $name's session is running; it gets this when it next runs."; return 1 ;;
-    *) return 1 ;;                                        # running, and no listener yet: the next Stop starts one
+    *) [ "$st" = waiting ] && echo "$name's window is waiting for someone to answer it; it gets this after that." || echo "$name's session is open but not listening yet; it gets this when its current turn ends."; return 1 ;;   # running, no listener: the next Stop starts one
   esac
   signed_in "$cl" \
     || { echo "$name's session isn't running; it gets this when it next runs (to let telex start it, sign in once: claude auth login)."; return 1; }

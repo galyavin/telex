@@ -155,8 +155,9 @@ out="$(CLAUDE_CODE_SESSION_ID=S-SENDER "$C" send bob sleepy hi there)"
 "$C" send bob sleepy again x >/dev/null; sleep 1.5
 check "stopped session gets one turn, in its folder, as itself, and reads" \
   "$(count "$FAKE_LOG")/$(grep -c "^$(realpath "$T/proj") session= -p --resume S-STOP New telex\. Run: .*read sleepy" "$FAKE_LOG")/$(echo "$out" | grep -c 'started a turn')/$(unread sleepy)" "1/1/1/0"
-: > "$FAKE_LOG"; : > "$HOME/stopped"; "$C" send bob sleepy running x >/dev/null; sleep 0.5
-check "running session is left to its listener" "$(count "$FAKE_LOG")" "0"
+: > "$FAKE_LOG"; : > "$HOME/stopped"; a="$("$C" send bob sleepy running x)"; echo waiting > "$HOME/status-S-STOP"; w="$("$C" send bob sleepy asking x)"; rm "$HOME/status-S-STOP"
+perl -MFcntl=:flock -e 'open F, ">>", shift; flock F, LOCK_EX; sleep 2' "$TELEX_DIR/.listen-S-STOP" & sleep 0.5; l="$("$C" send bob sleepy heard x)"; wait; sleep 0.5
+check "an open session starts no turn; with no listener the sender is told why, by status" "$(count "$FAKE_LOG")/$(grep -c 'open but not listening yet; it gets this when its current turn ends' <<<"$a")/$(grep -c 'waiting for someone to answer it' <<<"$w")/$(count <<<"$l")" "0/1/1/1"
 printf '{"cwd":"%s"}\n{"cwd":"%s"}\n' "$T/moved-away" "$T/proj" > "$HOME/.claude/projects/p/S-MV.jsonl"      # the folder was renamed mid-session
 CLAUDE_CODE_SESSION_ID=S-MV "$C" read mvx >/dev/null; echo S-MV > "$HOME/stopped"; : > "$FAKE_LOG"
 "$C" send bob mvx hi x >/dev/null; sleep 1.5
@@ -314,7 +315,7 @@ check "an unknown conversation, or only a dead Antigravity's hub: no notice, and
 "$C" read ag >/dev/null
 
 # names ignore case
-check "Bob and bob are one mailbox" "$("$C" send carol Bob hi x)/$(unread bob)" "Sent to bob./1"
+check "Bob and bob are one mailbox" "$("$C" send carol Bob hi x | head -1)/$(unread bob)" "Sent to bob./1"
 uh() { "$C" send carol uh1 "$1" x | sed 's/.*reads)//; s/ If uh1 .*//'; }                # a sender sees mail piling up; a new name gets the same hint
 check "a burst of 3 shows no hint, then 2, then 3 unread" "$(uh a)|$(uh b)|$(uh c)" ".| (2 unread, oldest 0 min).| (3 unread, oldest 0 min)."
 age() { jq -cn --argjson s "$1" '{ts: (now - $s | todate), from: "x", to: "uh2", subject: "old", body: ""}' >> "$LOG"; "$C" send carol uh2 n x | grep -o 'oldest [^)]*'; "$C" read uh2 >/dev/null; }
@@ -358,21 +359,21 @@ check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | co
 check "a reply over unread mail from its recipient is refused, and the sender gets a note" \
   "$rc/$out/$(rows 'select(.from == "wk" and .to == "ld")' | count)/$(rows 'select(.from == "telex" and .to == "wk") | .subject + ": " + .body')" \
   "1/Not sent: ld wrote to you since. Run telex read wk, then resend if it still holds./0/Not sent to ld: Re: old work: ld wrote to you since. Read, then resend."
-W read wk >/dev/null; check "after reading, the resend goes" "$(W send wk ld 'Re: new work' 'B is done')" "Sent to ld."
+W read wk >/dev/null; check "after reading, the resend goes" "$(W send wk ld 'Re: new work' 'B is done' | head -1)" "Sent to ld."
 "$C" send ld wk 'Correction' 'C, not B' >/dev/null; check "a late correction blocks the reply" "$(W send wk ld 'Re: B' done | cut -c1-9)" "Not sent:"
-check "a sender with no agent session is never refused" "$("$C" send wk ld 'from the chat' x)" "Sent to ld (2 unread, oldest 0 min)."; W read wk >/dev/null
+check "a sender with no agent session is never refused" "$("$C" send wk ld 'from the chat' x | head -1)" "Sent to ld (2 unread, oldest 0 min)."; W read wk >/dev/null
 big="$(head -c 7000 /dev/zero | tr '\0' x)"; "$C" send --receipt ld wk one "$big" >/dev/null; "$C" send ld wk two "$big" >/dev/null; W read wk >/dev/null
 check "a partial read still refuses; its automatic receipt is sent" \
   "$(W send wk ld 'Re: one' x | cut -c1-9)/$(rows 'select(.to == "ld" and .receipt == "read") | .subject')" "Not sent:/one"
 W read wk >/dev/null; "$C" read ld >/dev/null; "$C" send --receipt=read ld wk 'Re: x' '' >/dev/null; "$C" send zz wk other x >/dev/null
-check "an unread receipt or mail from someone else does not refuse" "$(W send wk ld 'Re: all' x)" "Sent to ld."
+check "an unread receipt or mail from someone else does not refuse" "$(W send wk ld 'Re: all' x | head -1)" "Sent to ld."
 W read wk >/dev/null; "$C" read ld >/dev/null
 L() { CLAUDE_CODE_SESSION_ID=S-LD "$C" "$@"; }; L send ld wk 'Plan' v1 >/dev/null; W read wk >/dev/null; L send ld wk 'Amend' v2 >/dev/null
 check "a second amendment between reading and resending refuses again; the next read clears it" \
-  "$(W send wk ld 'Re: Plan' x | cut -c1-9)/$(W read wk >/dev/null; W send wk ld 'Re: Plan' x)" "Not sent:/Sent to ld."; L read ld >/dev/null
+  "$(W send wk ld 'Re: Plan' x | cut -c1-9)/$(W read wk >/dev/null; W send wk ld 'Re: Plan' x | head -1)" "Not sent:/Sent to ld."; L read ld >/dev/null
 "$C" send ld wk 'Q1' x >/dev/null; "$C" send wk ld 'Q2' x >/dev/null
 check "mutual refusals clear after one read each: the notes come from telex" \
-  "$(L send ld wk 'Re: Q2' x | cut -c1-9)/$(W send wk ld 'Re: Q1' x | cut -c1-9)/$(L read ld >/dev/null; L send ld wk 'Re: Q2' x | cut -c1-10)/$(W read wk >/dev/null; W send wk ld 'Re: Q1' x)" \
+  "$(L send ld wk 'Re: Q2' x | cut -c1-9)/$(W send wk ld 'Re: Q1' x | cut -c1-9)/$(L read ld >/dev/null; L send ld wk 'Re: Q2' x | head -1 | cut -c1-10)/$(W read wk >/dev/null; W send wk ld 'Re: Q1' x | head -1)" \
   "Not sent:/Not sent:/Sent to wk/Sent to ld."
 W read wk >/dev/null; L read ld >/dev/null
 
@@ -398,7 +399,7 @@ check "a reply to a plain name goes back to its machine" "$("$A" read ann | grep
 CLAUDE_CODE_SESSION_ID=S-OLDBEN "$A" read ben >/dev/null; onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben ann moved x >/dev/null; "$A" read ann >/dev/null
 "$A" send ann ben 'plain again' 'third' >/dev/null       # ben moved to M2: its send there replaces the stale local link here, and plain-name mail follows
 check "a name that moved machines: its send replaces the stale local link, and mail follows it" "$(route "$M1/.telex" ben)/$(onB "$B" read ben | grep -c '^third$')" "ts:127.0.0.1/1"
-"$A" send ann ben p1 x >/dev/null; check "a remote sender gets the unread hint back" "$("$A" send ann ben p2 x)" "Sent to ben (2 unread, oldest 0 min)."; onB "$B" read ben >/dev/null
+"$A" send ann ben p1 x >/dev/null; check "a remote sender gets the unread hint back" "$("$A" send ann ben p2 x | head -1)" "Sent to ben (2 unread, oldest 0 min)."; onB "$B" read ben >/dev/null
 onB CLAUDE_CODE_SESSION_ID=S-BEN "$B" send ben ann 'Stop' 'hold on' >/dev/null; out="$(CLAUDE_CODE_SESSION_ID=S-ANN "$A" send ann ben 'Re: plan' go)"
 check "a reply to another machine is refused here, before it leaves" "$(echo "$out" | cut -c1-9)/$(onB "$B" read ben | grep -c 'Re: plan')" "Not sent:/0"; "$A" read ann >/dev/null
 "$A" send --receipt ann ben 'remote ask' x >/dev/null; onB "$B" read ben >/dev/null
