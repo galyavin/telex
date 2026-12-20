@@ -98,7 +98,7 @@ check "one 40 KB message shown whole" "$("$C" read alice | awk 'length($0)==4000
 "$C" send bob alice away ping >/dev/null
 check "the same session coming back gets waiting mail" "$(CLAUDE_CODE_SESSION_ID=S-A unread alice)" "1"
 
-# listener: rings once Claude Code's own session list says the session is idle
+# listener: rings once Claude Code's own session list says the session is idle or busy, not while it waits for its user
 hookin() { echo "{\"session_id\":\"$1\"}"; }
 hookin NOPE | "$C" listen; check "listener: non-member exits" "$?" "0"
 CLAUDE_CODE_SESSION_ID=S-GONE "$C" read gone >/dev/null; "$C" send bob gone hi x >/dev/null; mkdir "$T/gone"
@@ -106,11 +106,11 @@ CLAUDE_CODE_SESSION_ID=S-GONE "$C" read gone >/dev/null; "$C" send bob gone hi x
 check "listener: rings when its folder was deleted" "$(cat "$T/gone.rc")" "2"; "$C" read gone >/dev/null
 "$C" send bob alice ring x >/dev/null; hookin S-A | "$C" listen 2>/dev/null; check "listener: rings when mail waits and the session is idle" "$?" "2"
 "$C" read alice >/dev/null
-CLAUDE_CODE_SESSION_ID=S-B "$C" read bea >/dev/null; echo busy > "$HOME/status-S-B"         # checked at the end: it asks every 15 s
+CLAUDE_CODE_SESSION_ID=S-B "$C" read bea >/dev/null; echo waiting > "$HOME/status-S-B"         # checked at the end: it asks every 15 s
 ( hookin S-B | "$C" listen 2>/dev/null; echo "$? $SECONDS" > "$T/rang" ) & bea=$!
 sleep 1; "$C" send bob bea held x >/dev/null
 hookin S-B | "$C" listen; check "listener: only one runs" "$?" "0"
-sleep 1.5; idle_at=$SECONDS; echo idle > "$HOME/status-S-B"
+sleep 1.5; idle_at=$SECONDS; echo busy > "$HOME/status-S-B"
 CLAUDE_CODE_SESSION_ID=S-X "$C" read xia >/dev/null; echo S-X > "$HOME/stopped"; echo false > "$HOME/loggedin"
 "$C" send bob xia hi x >/dev/null; hookin S-X | "$C" listen 2>/dev/null; check "listener: exits when its session has stopped" "$?" "0"
 rm "$HOME/loggedin"; : > "$HOME/stopped"; "$C" read xia >/dev/null
@@ -328,7 +328,7 @@ check "others' unread mail is kept" "$(rows 'select(.to=="bob" and .subject=="ke
 check "links are kept" "$(rows 'select(.subject=="join" and .from=="alice") | .body' | tail -1)" "claude:S-A2"
 
 wait "$bea"; read -r rc at < "$T/rang"
-check "listener: holds while busy, rings once idle" "$rc/$([ "$at" -ge "$idle_at" ] && echo after)" "2/after"
+check "listener: holds while its window waits for its user, rings once busy (an idle session with a background job lists busy)" "$rc/$([ "$at" -ge "$idle_at" ] && echo after)" "2/after"
 
 # the `telex` command: linked into ~/.local/bin only when that exists, is on PATH, and holds nothing foreign
 LB="$HOME/.local/bin"; mkdir -p "$LB"; : > "$HOME/stopped"

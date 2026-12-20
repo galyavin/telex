@@ -249,7 +249,7 @@ case "$cmd" in
     compact "$1" "$n" && jq -c 'select(.receipt == "ask") | {from, subject}' <<<"$shown" >&3
     echo "You are $1. Reply: $CMD send $1 <to> 'Re: <subject>' '<body>'"
     if [ "$left" -gt 0 ]; then echo "$left more unread. Run the same command again now."; fi ;;
-  _listen)                            # rings once this session is idle and one of its names has unread mail
+  _listen)                            # rings once this session is idle or busy and one of its names has unread mail
     sid="$1"; lsize=-1; stamp="$DIR/.listen-$sid"
     : > "$stamp"; touch -r "$0" "$stamp"            # no drive mark; remember this script's date: a reinstall gives it a newer one
     while :; do
@@ -260,8 +260,8 @@ case "$cmd" in
         cs="$(due "claude:$sid")" || exit 0; lsize="$ls"
       fi
       if [ -n "$cs" ]; then
-        case "$(status_of "$sid")" in idle) notice "$cs" >&2; exit 2 ;; stopped) ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0 ;; esac   # stopped: a waker starts its turn once this lock is gone
-        sleep 15                                    # busy, waiting for its user, or unknown: ask again later
+        case "$(status_of "$sid")" in idle|busy) notice "$cs" >&2; exit 2 ;; stopped) ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0 ;; esac   # stopped: a waker starts its turn once this lock is gone
+        sleep 15                                    # waiting for its user, or unknown: ask again later (busy rings: an idle session with a background job lists busy)
       else sleep 1; fi
     done ;;
   _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3, each stopped with its process group at 15 min (TERM lets claude end its background jobs)
