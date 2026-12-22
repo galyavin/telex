@@ -37,7 +37,7 @@ printf '#!/bin/sh\n[ "$1" = app-server ] && { env | grep -cE "^(CLAUDE|PI_|ANTIG
 cat > "$T/bin/tailscale" <<EOF
 #!/bin/sh
 [ -f "$T/ts-off" ] && exit 1
-case "\$1 \$2" in "ip -4") case "\$3" in "") echo 127.0.0.2 ;; m2host|127.0.0.1) echo 127.0.0.1 ;; theirs) echo 127.0.0.9 ;; *) exit 1 ;; esac ;;
+case "\$1 \$2" in "ip -4") case "\$3" in "") echo 127.0.0.2 ;; m1host) echo 127.0.0.2 ;; m2host|127.0.0.1) echo 127.0.0.1 ;; theirs) echo 127.0.0.9 ;; *) exit 1 ;; esac ;;
   "whois --json") if [ "\$3" = 127.0.0.9 ]; then echo '{"Node":{},"UserProfile":{"LoginName":"other@x"}}'
     elif [ "\$3" = 127.0.0.1 ] && [ "\$HOME" = "$T/m2" ] && [ -f "$T/whois" ]; then cat "$T/whois"
     else echo '{"Node":{},"UserProfile":{"LoginName":"me@x"}}'; fi ;; esac
@@ -113,6 +113,20 @@ sleep 1; hookin S-B | "$C" listen; check "listener: only one runs" "$?" "0"
 check "listener: rings while its window waits for its user (Claude holds the ring until the prompt is answered)" "$(cat "$T/rang")" "2"
 "$C" send bob bea unk x >/dev/null; hookin S-B | CLAUDE_CODE_EXECPATH=/bin/false perl -e 'alarm 8; exec @ARGV' "$C" listen 2>/dev/null
 check "listener: rings when the session list can't be read" "$?" "2"; "$C" read bea >/dev/null
+# the same newest mail rings at most 3 times per name; new mail, a failed turn or a reopened session starts the count again
+hk() {                                       # one hook event, given 2 s: prints the name rung, or nothing; then no listener is left
+  echo "{\"session_id\":\"S-R\",\"hook_event_name\":\"$1\"}" | "$C" listen > "$T/hk" 2>&1 & local i p=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+  pkill -f '_listen S-R$'; wait "$p" 2>/dev/null; sed -n 's/.* read //p' "$T/hk"; }
+hk3() { echo "$(hk Stop)$(hk Stop)$(hk Stop)$(hk Stop)"; }
+CLAUDE_CODE_SESSION_ID=S-R "$C" read r1 >/dev/null; "$C" send bob r1 one x >/dev/null; a="$(hk3)"; "$C" send bob r1 two x >/dev/null
+check "listener: the same mail rings 3 times, then not; new mail rings again" "$a/$(hk3)" "r1r1r1/r1r1r1"
+check "listener: past the limit, a failed turn or a reopened session starts the count again" "$(hk StopFailure)$(hk3)/$(hk SessionStart)$(hk3)" "r1r1r1/r1r1r1"
+( echo '{"session_id":"S-R","hook_event_name":"Stop"}' | "$C" listen >/dev/null 2>&1; echo $? > "$T/quiet" ) & q=$!
+sleep 1; echo '{"session_id":"S-R","hook_event_name":"StopFailure"}' | "$C" listen 2>/dev/null; sleep 2; pkill -f '_listen S-R$'; wait "$q"; check "listener: a failed turn starts the count again in a quiet listener that is still running" "$(cat "$T/quiet")" "2"
+CLAUDE_CODE_SESSION_ID=S-R "$C" read r2 >/dev/null; "$C" send bob r2 newer x >/dev/null; hk SessionStart >/dev/null
+check "listener: two names on one session are both rung" "$(for i in 1 2 3 4 5 6; do hk Stop; done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}')" "r1:2 r2:3 "
+"$C" read r1 >/dev/null; "$C" read r2 >/dev/null
 CLAUDE_CODE_SESSION_ID=S-X "$C" read xia >/dev/null; echo S-X > "$HOME/stopped"; echo false > "$HOME/loggedin"
 "$C" send bob xia hi x >/dev/null; hookin S-X | "$C" listen 2>/dev/null; check "listener: exits when its session has stopped" "$?" "0"
 rm "$HOME/loggedin"; : > "$HOME/stopped"; "$C" read xia >/dev/null
@@ -406,17 +420,22 @@ check "a reply to another machine is refused here, before it leaves" "$(echo "$o
 check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to == "ann" and .receipt == "read") | .subject')" "remote ask"; "$A" read ann >/dev/null
 "$A" send ann ben@m2host quoting "it's \"q\" \$HOME \`id\` ; & * ünï
 second line" >/dev/null
-check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
+sent="$?"; check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
 second line"
 echo '{"from":"olga","to":"telex","subject":"join","body":"ssh:someone@127.0.0.1"}' >> "$LOG"; o="$("$A" send ann olga v4 x)"
 check "a leftover v0.4 ssh link is dead: the mail stays here" "$o $(grep -c '"to":"olga"' "$M2/.telex/telex.jsonl")/$(grep -c '"to":"olga"' "$LOG")" "Sent to olga. 0/1"
 onB "$B" read ben >/dev/null; n="$(count "$M2/.telex/telex.jsonl")"; new() { echo $(( $(count "$M2/.telex/telex.jsonl") - n )); }
+CLAUDE_CODE_SESSION_ID=S-ANN "$A" read ann >/dev/null; CLAUDE_CODE_SESSION_ID=S-LOC "$A" read loc >/dev/null; out="$(CLAUDE_CODE_SESSION_ID=S-ANN "$A" send ann loc@m1host own x)"
+CLAUDE_CODE_SESSION_ID=S-LOC "$A" read loc >/dev/null; CLAUDE_CODE_SESSION_ID=S-LOC "$A" send loc ann 'Re: own' back >/dev/null
+check "name@<this machine> is a local send: the sender keeps its session, and the reply arrives" \
+  "$(echo "$out" | grep -c '^Sent to loc')/$(route "$M1/.telex" ann)/$(CLAUDE_CODE_SESSION_ID=S-ANN "$A" read ann | grep -c '^back$')" "1/claude:S-ANN/1"
 refused=; for w in '{"Node":{},"UserProfile":{"LoginName":"other@x"}}' '{"Node":{"Tags":["tag:srv"]},"UserProfile":{"LoginName":"me@x"}}' '' '{}'; do
-  printf '%s' "$w" > "$T/whois"; refused="$refused$("$A" send ann ben@m2host hi x | grep -c '^Refused: ')"; done; rm "$T/whois"
+  printf '%s' "$w" > "$T/whois"; refused="$refused$("$A" send ann ben@m2host hi x | grep -c '^Refused: ')"; done; "$A" send ann ben@m2host hi x >/dev/null; r1=$?; rm "$T/whois"
 check "callers on another account, tagged, or unknown are refused, nothing stored" "$refused/$(new)" "1111/0"
 touch "$T/ts-off"; out="$("$A" send ann ben@m2host hi x)"; rm "$T/ts-off"
 check "a machine that is not ours, or Tailscale off here: nothing is sent" \
   "$("$A" send ann ben@theirs hi x | grep -c '^Not sent: theirs')/$("$A" send ann ben@nowhere hi x | grep -c '^Not sent')/$(echo "$out" | grep -c '^Not sent')/$(new)" "1/1/1/0"
+"$A" send ann ben@nowhere hi x >/dev/null; r2=$?
 m='{"from":"web","to":"ben","subject":"s","body":"b"}'
 raw "$P2" "POST / HTTP/1.1
 Host: x
@@ -424,10 +443,12 @@ Host: x
 $m
 " >/dev/null; raw "$P2" "$m" >/dev/null; raw "$P2" '{"from":"web","to":"ben"}
 ' >/dev/null; check "a web page's request, a cut-off line or a partial message stores nothing" "$(new)" "0"
-port "$P3" "$T/c-telex"; out="$("$T/c-telex" send ann ben@m2host hi x)"
+port "$P3" "$T/c-telex"; out="$("$T/c-telex" send ann ben@m2host hi x)"; r3=$?
 check "nobody listening there says so" "$(echo "$out" | grep -c "^Couldn't reach m2host; not sent (Connection refused)")" "1"
 serve "$P3" true; sleep 0.3
-check "no answer is not called sent" "$("$T/c-telex" send ann ben@m2host hi x)" "No confirmation from m2host; it may have arrived."
+check "no answer is not called sent" "$("$T/c-telex" send ann ben@m2host hi x; echo $?)" "No confirmation from m2host; it may have arrived.
+1"
+check "a remote send exits 0 only when confirmed: sent / refused there / unknown host / unreachable" "$sent/$r1/$r2/$r3" "0/1/1/1"
 "$A" send zed ben@m2host hi x >/dev/null          # now zed lives on this machine, as the other one sees it
 check "a recipient that lives elsewhere is refused, nothing stored, no forwarding" \
   "$("$A" send ann zed@m2host loop x | grep -c 'zed is not on this machine')/$(grep -c '"to":"zed"' "$M2/.telex/telex.jsonl")" "1/0"

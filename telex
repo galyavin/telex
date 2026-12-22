@@ -50,9 +50,10 @@ lines() { jq -R -n "$@" "$LOG"; }                                # lenient: bad 
 LINKS='reduce (inputs|fromjson?|select(.to=="telex" and .subject=="join")) as $m ({}; .[$m.from] = $m.body)'
 session_of() { lines -r --arg c "$1" "$LINKS"' | .[$c] // empty'; }              # the session behind a name
 name_of() { lines -r --arg s "$1" "$LINKS"' | to_entries[] | select(.value == $s) | .key'; }   # every name linked to a session
-due() { local c none=1; for c in $(name_of "$1"); do none=0; [ -n "$(unread "$c" 2>/dev/null)" ] && { echo "$c"; return 0; }; done
-  return $none; }                  # prints one of a session's names with mail; fails when the session has no names left
+due() { local c k none=1; for c in $(name_of "$1"); do none=0; k="$(newest "$c")"; [ -n "$k" ] && [ "$(grep -cxF "$k" "${2:-/dev/null}")" -lt 3 ] && { echo "$c"; return 0; }; done
+  return $none; }                  # prints one of a session's names with mail (not one whose newest mail has 3 rings in file $2); fails when the session has no names left
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }       # names ignore case: Bob and bob are one mailbox
+newest() { local m; m="$(unread "$1" 2>/dev/null | tail -1)"; [ -z "$m" ] || echo "$1 $(cksum <<<"$m")"; }   # a name and its newest unread mail, as one ring is noted
 unread() { lines -c --arg c "$1" 'inputs | fromjson? | select(.to == $c)'; }   # read mail is deleted, so all of it is unread
 compact() {                        # under the lock: drop the first $2 messages to $1 (the ones just shown), keep the rest in order
   lines -c --arg c "$1" --argjson n "$2" 'foreach (inputs | fromjson?) as $m (0; if $m.to == $c then . + 1 else . end;
@@ -148,12 +149,12 @@ case "$cmd" in
     [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
     msg="$(line "$1" "$2" "$3" "${*:4}" "$rc")"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
     locked _stale "$1" "$2" "$rc" "$3" && exit 1; locked _join "$1"   # checked here, before it leaves; link the sender here as a local send would, so the reply can wake it
-    ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 0; }
+    ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 1; }; [ "$ip" != "$(ts ip -4)" ] || deliver "$1" "$2" "$msg"   # this machine: a local send
     out="$(perl -MIO::Socket::INET -e '$SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { die "timed out\n" }; $| = 1; alarm 5;
       my $s = eval { IO::Socket::INET->new("$ARGV[0]:$ARGV[1]") }; my $why = $@ || "$!\n"; if (!$s) { print $why; exit 1 }
       alarm 60; eval { print $s "$ARGV[2]\n"; print while <$s> }; exit 0' "$ip" "$PORT" "$msg")" \
-      || { echo "Couldn't reach $host; not sent ($out). Is it on, is Tailscale allowing it, and is telex v0.5 or newer installed there?"; exit 0; }
-    echo "${out:-No confirmation from $host; it may have arrived.}"; exit 0 ;;
+      || { echo "Couldn't reach $host; not sent ($out). Is it on, is Tailscale allowing it, and is telex v0.5 or newer installed there?"; exit 1; }
+    echo "${out:-No confirmation from $host; it may have arrived.}"; [[ "$out" == "Sent to "* ]]; exit ;;
   _recv)                              # stdin is a connection from another machine: one message line. Never forwards.
     trap 'perl -e "shutdown STDOUT, 1; alarm 5; 1 while sysread STDIN, \$b, 4096" 2>/dev/null' EXIT    # exiting at once makes the Mac firewall drop our answer
     ip="$(perl -MSocket -e 'my ($p, $a) = sockaddr_in(getpeername(STDIN)); print inet_ntoa($a)' 2>/dev/null)" && mine "$ip" \
@@ -166,9 +167,10 @@ case "$cmd" in
     { rq="$(locked _read "$1" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
     grep . <<<"$rq" | while IFS= read -r r; do "$0" send --receipt=read "$1" "$(jq -r .from <<<"$r")" "$(jq -r .subject <<<"$r")" </dev/null >/dev/null 2>&1; done ;;
   listen)
-    sid="$(jq -r '.session_id // empty' 2>/dev/null)"; f="$DIR/.listen-$sid"; read -r w g n 2>/dev/null < "$f"   # "drive <pgid> <name>": a headless turn holds the lock
+    read -r sid ev <<<"$(jq -r '"\(.session_id // "") \(.hook_event_name // "")"' 2>/dev/null)"; f="$DIR/.listen-$sid"; read -r w g n 2>/dev/null < "$f"   # "drive <pgid> <name>": a headless turn holds the lock
     [ -n "$sid" ] && grep -qF "claude:$sid" "$LOG" 2>/dev/null || exit 0      # non-members leave fast; this session is open, so stand a drive down (not from the turn's own hook):
     [ "${w:-}" = drive ] && [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] && ! "${TRY[@]}" "$f" true && halt "$n" && kill -TERM -"$g" 2>/dev/null && "${WAIT[@]}" "$f" true
+    [ "$ev" = Stop ] || touch -t 200001010000 "$f"                       # a failed turn or a reopened session: the old date starts the ring count again, in a running listener too
     "${TRY[@]}" "$f" "$0" _listen "$sid"                                # one listener per session
     rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)
@@ -251,18 +253,16 @@ case "$cmd" in
     if [ "$left" -gt 0 ]; then echo "$left more unread. Run the same command again now."; fi ;;
   _listen)                            # rings once one of this open session's names has unread mail
     sid="$1"; lsize=-1; stamp="$DIR/.listen-$sid"
-    : > "$stamp"; touch -r "$0" "$stamp"            # no drive mark; remember this script's date: a reinstall gives it a newer one
+    [ ! "$0" -nt "$stamp" ] && [ "$(head -c 5 "$stamp")" != drive ] || : > "$stamp"; touch -r "$0" "$stamp"   # one line per ring; an older date than this script's (a reinstall, or set by listen) or a drive mark clears them
     while :; do
-      [ "$0" -nt "$stamp" ] && exec "$0" _listen "$sid"   # telex was upgraded: carry on in the new code, still holding the lock;
-                                                    # keep `_listen <session id>` stable: old listeners restart into new code with it
+      [ "$0" -nt "$stamp" ] && exec "$0" _listen "$sid"   # telex was upgraded: carry on in the new code, still holding the lock (so keep `_listen <session id>` stable)
       ls=$(( $({ wc -c < "$LOG"; } 2>/dev/null) + 0 ))          # the log's size; 0 when it is missing
       if [ "$ls" != "$lsize" ]; then                # no names left means other sessions took them
-        cs="$(due "claude:$sid")" || exit 0; lsize="$ls"
+        cs="$(due "claude:$sid" "$stamp")" || exit 0; lsize="$ls"
       fi
-      if [ -n "$cs" ]; then
-        [ "$(status_of "$sid")" = stopped ] && { ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0; }   # stopped: a waker starts its turn once this lock is gone
-        notice "$cs" >&2; exit 2                    # any other status rings: Claude holds a ring that lands mid-turn, or at a prompt, until it is free
-      else sleep 1; fi
+      [ -n "$cs" ] || { sleep 1; continue; }
+      [ "$(status_of "$sid")" = stopped ] && { ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0; }   # stopped: a waker starts its turn once this lock is gone
+      newest "$cs" >> "$stamp"; notice "$cs" >&2; exit 2   # any other status rings: Claude holds a ring that lands mid-turn, or at a prompt, until it is free
     done ;;
   _drive)                             # under the session's lock: headless turns while one of its names has unread mail, at most 3, each stopped with its process group at 15 min (TERM lets claude end its background jobs)
     m="$(grep -hv '"entrypoint":"sdk-cli"' "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | grep -o '"permissionMode":"[A-Za-z]*"' | tail -1 | cut -d'"' -f4)"   # the permission mode the session last ran in outside headless turns: a headless turn does not inherit the app's mode, so without it every write waits for an approval no one can give
