@@ -19,9 +19,9 @@ usage() {
   cat >&2 <<EOF
 telex: notes between agents on this machine, kept in $LOG
 
-  telex send <from> <to> <subject> [body]    send a note (as <from>); <to> may be name@host, a machine on your Tailscale
+  telex send <from> <to> [<subject> [body]]  send a note (as <from>); what you leave out is read from stdin, subject on the first line; <to> may be name@host, a machine on your Tailscale
   telex send --receipt <from> <to> ...       the same; reading it sends <from> a receipt (empty body, "receipt":"read")
-  telex read <name>                          print your unread mail (it is then deleted)
+  telex read <name> [n]                      print your unread mail; with n, your last n read notes again (telex keeps 2,000)
   telex listen                               hook: wakes this Claude session for its mail
   telex install                              copy telex to $DIR and set up Claude, Codex, Pi and Antigravity
   telex uninstall                            remove all of that, and the room
@@ -38,6 +38,8 @@ room() { mkdir -p "$DIR" && touch "$LOG" || die "cannot write $LOG (an agent san
 if command -v lockf >/dev/null 2>&1; then WAIT=(lockf -k); TRY=(lockf -s -k -t 0)    # macOS; Linux has flock. Both keep the lock file;
 else WAIT=(flock); TRY=(flock -n -o -E 75); fi                                    # TRY gives up at once with exit 75 when the lock is held; -o: as lockf, its command does not hold it
 locked() { "${WAIT[@]}" "$LOCK" "$0" "$@"; }
+SHOW='"--- \(if .receipt == "read" then "receipt " else "" end)from \(.from) at \(.ts): \(.subject)\n\(.body)\n"'
+how() { printf "%s send %s %s <<'TELEX'\n%s\n\n<text>\nTELEX\n" "$CMD" "$1" "$2" "${3:-<subject>}"; }   # nothing here can be broken by a quote
 append() { printf '%s\n' "$1" >> "$LOG"; };   notice() { echo "New telex. Run: $CMD read $1"; }
 stale() {                          # under the lock: an agent's send ($1 to $2, receipt $3, subject $4) while mail from $2 waits unread for $1 is refused; $1 gets a note
   [ "$(here)" != none ] && [ "$3" != read ] && [ -n "$(lines -c --arg s "$1" --arg r "$2" 'inputs | fromjson? | select(.to == $s and .from == $r and .receipt != "read")')" ] || return 1
@@ -144,10 +146,14 @@ cmd="${1:-}"; [ $# -ge 1 ] && shift
 case "$cmd" in
   send)
     rc=""; case "${1:-}" in --receipt) rc=ask; shift ;; --receipt=read) rc=read; shift ;; esac   # =read: only read sends it
-    [ $# -ge 3 ] || usage; host=""; [[ "$2" == *@* ]] && host="${2##*@}"
-    set -- "$(lower "$1")" "$(lower "${2%%@*}")" "${@:3}"; valid "$1"; valid "$2"; room
+    [ $# -ge 2 ] || usage; b="${4-}"; [ $# -le 4 ] || { echo "Not sent: a quote in your text ended it early. Send it like this:"; how "$1" "$2"; exit 1; }
+    if [ "${4--}" = - ] && { [ -p /dev/stdin ] || [ -f /dev/stdin ]; }; then     # a heredoc or pipe holds the text, and above it the subject when that is not given
+      b=""; IFS= read -r -d '' -t 10 b; [ $? -le 1 ] && [[ -n "$b" && "$b" != $'\n' ]] || die "not sent: no text came. For a note with no text, add ''"
+      [[ "$b" != *$'\n' ]] || b="${b%?}"; [ $# -ge 3 ] || { set -- "$1" "$2" "${b%%$'\n'*}"; b="${b:${#3}+1}"; [[ "$b" != $'\n'* ]] || b="${b:1}"; }   # not ${b#<newline>}: slow on a long text
+    elif [ "$b" = - ]; then die "not sent: - takes the text from a pipe or a file, and there is none"; fi; [ $# -ge 3 ] || usage; host=""; [[ "$2" == *@* ]] && host="${2##*@}"
+    set -- "$(lower "$1")" "$(lower "${2%%@*}")" "$3"; valid "$1"; valid "$2"; room
     [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
-    msg="$(line "$1" "$2" "$3" "${*:4}" "$rc")"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
+    msg="$(line "$1" "$2" "$3" "$b" "$rc")" && env true "$msg" 2>/dev/null || die "not sent: the text is too long. Put it in a file and send its path"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
     locked _stale "$1" "$2" "$rc" "$3" && exit 1; locked _join "$1"   # checked here, before it leaves; link the sender here as a local send would, so the reply can wake it
     ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 1; }; [ "$ip" != "$(ts ip -4)" ] || deliver "$1" "$2" "$msg"   # this machine: a local send
     out="$(perl -MIO::Socket::INET -e '$SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { die "timed out\n" }; $| = 1; alarm 5;
@@ -163,7 +169,8 @@ case "$cmd" in
     from="$(printf '%s' "$msg" | jq -r .from)"; to="$(printf '%s' "$msg" | jq -r .to)"; valid "$from"; valid "$to"; room
     deliver "$from" "$to" "$msg" "ts:$ip" ;;
   read)
-    [ $# -eq 1 ] || usage; set -- "$(lower "$1")"; valid "$1"; room
+    [ $# -eq 1 ] || [[ $# -eq 2 && "$2" =~ ^[1-9][0-9]*$ ]] || usage; set -- "$(lower "$1")" "${2:-}"; valid "$1"; room
+    [ -z "$2" ] || { jq -Rnr --arg c "$1" --argjson n "$2" "[inputs | fromjson? | select(.to == \$c)][-\$n:][] | $SHOW" "$DIR/read.jsonl" 2>/dev/null | grep -a '' || echo "No read notes kept for $1."; exit; }
     { rq="$(locked _read "$1" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
     grep . <<<"$rq" | while IFS= read -r r; do "$0" send --receipt=read "$1" "$(jq -r .from <<<"$r")" "$(jq -r .subject <<<"$r")" </dev/null >/dev/null 2>&1; done ;;
   listen)
@@ -232,7 +239,7 @@ case "$cmd" in
     [ "$DIR" = "$HOME/.telex" ] && [ "$(readlink "$BIN")" = "$DIR/telex" ] && rm "$BIN"
     [ "$DIR" = "$HOME/.telex" ] && remote off
     rm -f "$HOME/.pi/agent/extensions/telex.ts" "$DIR/telex" "$DIR/skill/SKILL.md" \
-      "$DIR/pi/telex.ts" "$DIR"/agy/*.json "$DIR/agy/skills/telex" "$LOG" "$LOG.tmp" "$LOCK" "$DIR"/.listen-*
+      "$DIR/pi/telex.ts" "$DIR"/agy/*.json "$DIR/agy/skills/telex" "$LOG" "$LOG.tmp" "$DIR/read.jsonl" "$DIR/read.tmp" "$LOCK" "$DIR"/.listen-*
     rmdir "$DIR/skill" "$DIR/pi" "$DIR/agy/skills" "$DIR/agy" "$DIR" 2>/dev/null
     echo "telex removed."; exit 0 ;;
 
@@ -243,13 +250,13 @@ case "$cmd" in
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
     register "$1"
-    msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1."; exit 0; }
+    msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1. To wait for mail, end your turn: it wakes you. To see your last 5 notes again: $CMD read $1 5"; exit 0; }
     n="$(printf '%s\n' "$msgs" | jq -n '[foreach inputs as $m (0; . + ($m.subject + $m.body | length)) | select(. <= 12000)]
       | [length, 1] | max')" || exit 1                  # show the first messages that fit ~12 KB, at least one
-    shown="$(printf '%s\n' "$msgs" | head -n "$n")"; jq -r '"--- \(if .receipt == "read" then "receipt " else "" end)from \(.from) at \(.ts): \(.subject)\n\(.body)\n"' <<<"$shown" || exit 1
+    shown="$(printf '%s\n' "$msgs" | head -n "$n")"; echo "$n new for $1. If any is cut short: $CMD read $1 $n"; jq -r "$SHOW" <<<"$shown" || exit 1
     left=$(( $(printf '%s\n' "$msgs" | wc -l) - n ))
-    compact "$1" "$n" && jq -c 'select(.receipt == "ask") | {from, subject}' <<<"$shown" >&3
-    echo "You are $1. Reply: $CMD send $1 <to> 'Re: <subject>' '<body>'"
+    { cat "$DIR/read.jsonl" 2>/dev/null; printf '%s\n' "$shown"; } | tail -n 2000 > "$DIR/read.tmp" && mv "$DIR/read.tmp" "$DIR/read.jsonl" && compact "$1" "$n" || { echo "Could not keep these in $DIR/read.jsonl, so they stay unread."; exit 1; }; jq -c 'select(.receipt == "ask") | {from, subject}' <<<"$shown" >&3
+    echo "You are $1. $n shown; if any is cut short: $CMD read $1 $n. Reply: $(how "$1" "<to>" "Re: <subject>")"
     if [ "$left" -gt 0 ]; then echo "$left more unread. Run the same command again now."; fi ;;
   _listen)                            # rings once one of this open session's names has unread mail
     sid="$1"; lsize=-1; stamp="$DIR/.listen-$sid"

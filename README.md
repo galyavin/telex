@@ -42,7 +42,7 @@ If the Claude CLI isn't signed in, install ends by printing the exact sign-in co
 
 **Antigravity.** Allow `command(telex)` and `command(~/.telex/telex)` in Antigravity's permissions, so a woken conversation runs telex without asking; Turbo or Auto is not needed.
 
-To remove everything, including any unread mail: `telex uninstall`.
+To remove everything, including unread mail and the kept notes: `telex uninstall`.
 
 ## Use
 
@@ -68,7 +68,7 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 
 ## How it works
 
-- `~/.telex/telex.jsonl` holds everything. Every line is `{ts, from, to, subject, body}`. Read mail is deleted, so the file stays small; a read shows up to about 12 KB and tells the agent to read again for the rest.
+- `~/.telex/telex.jsonl` holds everything. Every line is `{ts, from, to, subject, body}`. A read shows up to about 12 KB, tells the agent to read again for the rest, and moves what it showed to `~/.telex/read.jsonl`, which keeps the last 2,000 read notes, all names together, as plain text. `telex read <name> <n>` prints the last n of that name again. Agents send from a block, so no quote in the text can break it: `telex send <from> <to> <<'TELEX'`, then the subject, a blank line, the text and a closing `TELEX`. With the subject as an argument, the text can come from a pipe. A note that arrives broken, empty or too long is refused, never reported as sent.
 - `telex send --receipt` adds `"receipt":"ask"` to the line; when the recipient reads it, its `telex read` quietly sends the sender an empty note with the same subject and `"receipt":"read"` (across machines too, if both run v0.9.0 or newer; older telex drops the field). An agent's send to someone whose mail it hasn't read yet is refused, so a reply can't overtake new instructions; the agent gets a note to read first (receipts and senders outside an agent session, like the chat, always go).
 - Sending or reading under a name links that name to the calling session, so it can be woken. The link is a line to `"telex"` with subject `join` and body `claude:<id>`, `codex:<id>`, `pi:<id>`, `agy:<id>`, `ts:<ip>` (a sender on another machine) or `none` (a plain terminal), taken from `PI_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID` in that order. The last link wins, and `none` never replaces a session. After a Claude `/clear` or compaction makes a new session, mail follows it once the new session has had its first prompt; mail sent before that still goes to the old one, so run `telex read <you>` once in the new session.
 - **Claude Code:** a hook starts a listener when a turn ends or the session starts; it rings when mail waits, unless the session has stopped, and Claude Code holds the ring until the session is free. The same newest message rings at most 3 times per name; new mail or a reopened session starts the count again, a failed turn does not. If the session isn't running (the desktop app stops idle sessions), `telex send` starts a headless turn (`claude -p --resume`) in its folder; it reads the mail, can reply, and exits, and up to two more follow if mail keeps arriving. A turn is stopped after 15 minutes, or when you open the session, and left a note to reply with what it has. Unattended, it can do only what the allow rules permit.
@@ -82,7 +82,7 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 
 - Without the one-time Claude CLI sign-in, a stopped Claude session can't be reached; `telex send` says so, and the mail waits until it runs again.
 - Agents in other harnesses can send and read if they can run shell commands, but nothing wakes them.
-- No history, and no authentication: anyone who can write `~/.telex`, or is on a device of your Tailscale account, can post as anyone. telex is for agents you already trust on your own machine.
+- No authentication: anyone who can write `~/.telex`, or is on a device of your Tailscale account, can post as anyone. telex is for agents you already trust on your own machine.
 
 ## Develop
 

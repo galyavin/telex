@@ -72,7 +72,8 @@ check "send to someone new works, with a heads-up" "$("$C" send bob Carol.2 earl
 check "a new name's heads-up points to name@host for another machine" "$("$C" send bob dora hi x | grep -o 'If .*')" "If dora is on another machine, send to dora@<host>."
 check "their mail waits until they first read" "$(unread Carol.2)" "1"
 TMPDIR=/nonexistent "$C" send bob alice lock "x" >/dev/null 2>&1; check "lock does not depend on TMPDIR" "$?" "0"
-"$C" send bob alice words this body has no quotes >/dev/null; check "unquoted body words are kept" "$("$C" read alice | grep -c '^this body has no quotes$')" "1"
+"$C" read alice >/dev/null; a="$(cksum < "$LOG")"; out="$("$C" send bob alice words this body has no quotes)"
+check "loose words after the text are refused, with the block form; nothing is stored" "$?/$(sed -n '1s/:.*//p;2p' <<<"$out" | tr '\n' '|')$([ "$a" = "$(cksum < "$LOG")" ] && echo same)" "1/Not sent|~/.telex/telex send bob alice <<'TELEX'|same"
 CODEX_THREAD_ID=T-1 "$C" read cx >/dev/null
 out="$("$C" send bob cx hi there 2>&1)"; rc=$?
 check "failed Codex wake still counts as sent" "$rc/$(echo "$out" | grep -c 'Sent to cx')" "0/1"
@@ -97,6 +98,9 @@ check "one 40 KB message shown whole" "$("$C" read alice | awk 'length($0)==4000
 
 "$C" send bob alice away ping >/dev/null
 check "the same session coming back gets waiting mail" "$(CLAUDE_CODE_SESSION_ID=S-A unread alice)" "1"
+
+( sleep 14 | { "$C" send op1 op2 held >/dev/null 2>"$T/open"; echo $? >> "$T/open"; } ) & open=$!      # a pipe left open; its result is checked further down
+( { printf 'half'; sleep 14; } | { "$C" send op1 op2 >/dev/null 2>"$T/open2"; echo $? >> "$T/open2"; } ) & open2=$!
 
 # listener: rings for an open session (any status but stopped); Claude holds a ring until the session is free
 hookin() { echo "{\"session_id\":\"$1\"}"; }
@@ -132,6 +136,8 @@ check "listener: two names on one session are both rung" "$(for i in 1 2 3 4 5 6
 CLAUDE_CODE_SESSION_ID=S-X "$C" read xia >/dev/null; echo S-X > "$HOME/stopped"; echo false > "$HOME/loggedin"
 "$C" send bob xia hi x >/dev/null; hookin S-X | "$C" listen 2>/dev/null; check "listener: exits when its session has stopped" "$?" "0"
 rm "$HOME/loggedin"; : > "$HOME/stopped"; "$C" read xia >/dev/null
+
+wait "$open" "$open2"; check "a pipe that never ends is refused after 10 s, also with half a note in it" "$(for f in open open2; do grep -c 'not sent' "$T/$f"; tail -1 "$T/$f"; done | tr '\n' ' ')$(rows 'select(.to == "op2")' | count)" "1 1 1 1 0"
 
 # registration happens on send and read
 CLAUDE_CODE_SESSION_ID=S-M "$C" send matilda alice hi there >/dev/null; "$C" send alice matilda re back >/dev/null
@@ -366,8 +372,48 @@ check "headless turn finds telex through ~/.local/bin" "$(grep -c 'Run: telex re
 "$C" send --receipt rq1 rq2 'Ask me' body >/dev/null; "$C" send rq1 rq2 plain x >/dev/null; out="$("$C" read rq2)"
 check "a read receipt: one per asking message, to its sender, empty, same subject; the reader sees none of it" \
   "$(rows 'select(.to == "rq1") | [.from, .subject, .body, .receipt] | join("/")')/$(echo "$out" | grep -ci receipt)" "rq2/Ask me//read/0"
-out="$("$C" read rq1)"; check "a receipt reads as one: '--- receipt from'" "$(echo "$out" | head -1 | cut -d' ' -f1-4)" "--- receipt from rq2"
+out="$("$C" read rq1)"; check "a receipt reads as one: '--- receipt from'" "$(echo "$out" | sed -n 2p | cut -d' ' -f1-4)/$("$C" read rq1 1 | head -1 | cut -d' ' -f1-4)" "--- receipt from rq2/--- receipt from rq2"
 check "reading a receipt sends nothing back" "$(rows 'select(.to == "rq2")' | count)" "0"
+
+# a note as a block or by pipe: arrives byte for byte, or is refused with nothing stored, sent or woken
+body() { "$C" read "$1" | sed '1,2d' | perl -0pe 's/\n\nYou are .*//s'; }     # the text of the one note waiting
+same() { [ "$rm" = "$(cksum < "$LOG")" ] && echo same || echo changed; }
+printf '%s\n' "it's \"q\" \`id\` \$HOME \\n ünï" '' '' 'EOF' '--- from x at y: z' '  end' > "$T/text"; "$C" read nb >/dev/null
+"$C" send na nb >/dev/null <<TELEX
+it's "the" subject
+
+$(cat "$T/text")
+TELEX
+check "a block arrives unchanged: subject, quotes, backticks, \$, blank lines, a line EOF" "$(rows 'select(.to == "nb") | .subject')/$([ "$(body nb)" = "$(cat "$T/text")" ] && echo same)" "it's \"the\" subject/same"
+printf 'S\n\n\n  two blank, tail\n\n' | "$C" send na nb >/dev/null; printf 'S\nno blank' | "$C" send na nb >/dev/null; echo 'only a subject' | "$C" send na nb >/dev/null
+check "a block: one blank line is dropped, and one closing newline; the blank line and the text may be missing" "$(rows 'select(.to == "nb") | [.subject, .body] | tojson' | tr '\n' ' ')" '["S","\n  two blank, tail\n"] ["S","no blank"] ["only a subject",""] '; "$C" read nb >/dev/null
+"$C" send na nb pipe < "$T/text" >/dev/null; "$C" send na nb dash - < "$T/text" >/dev/null; cat "$T/text" | "$C" send na nb - >/dev/null; echo unused | "$C" send na nb args $'x\n' >/dev/null; echo unused | "$C" send na nb none '' >/dev/null
+check "the text comes from a pipe or file with a subject alone or -; text given as an argument is kept as it is, '' too" \
+  "$(rows 'select(.to == "nb") | [.subject, .body] | tojson' | tr '\n' ' ')" "$(jq -Rrs 'rtrimstr("\n") as $t | ["pipe", $t], ["dash", $t], ["-", $t], ["args", "x\n"], ["none", ""] | tojson' "$T/text" | tr '\n' ' ')"; "$C" read nb >/dev/null
+CLAUDE_CODE_SESSION_ID=S-NC "$C" read nc >/dev/null; echo S-NC > "$HOME/stopped"; : > "$FAKE_LOG"; rm="$(cksum < "$LOG")"; r=""
+no() { out="$("$@" 2>&1)"; r="$r$?$(grep -ci '^\(telex: \)\{0,1\}not sent' <<<"$out")$(same) "; }
+"$C" send na nc </dev/null >/dev/null 2>&1; r="$?$(same) "
+no "$C" send na nc s - </dev/null; no sh -c 'printf "" | "$1" send na nc' _ "$C"; no sh -c 'echo | "$1" send na nc s' _ "$C"; no sh -c 'echo x | "$1" send na nc s it s broken' _ "$C"
+no sh -c 'perl -e "print qq(s\n\n), q(x) x 1500000" | "$1" send na nc' _ "$C"
+check "refused, nothing stored: nothing given / - without a pipe / empty / only a newline / loose words / too long" "$r" "2same 11same 11same 11same 11same 11same "
+sleep 0.5; check "a refused note wakes nobody" "$(count "$FAKE_LOG")" "0"
+n=125000; perl -e 'print "\"" x shift' $n > "$T/big"; out="$("$C" send na nd big < "$T/big" 2>&1)"; rc=$?; got="$(rows 'select(.to == "nd") | .body | length')"
+check "a text that only gets too long as a line is stored whole or refused, never half" "$([ "$rc/$got" = "0/$n" ] || { [ "$rc/$got" = 1/ ] && grep -q 'too long' <<<"$out"; } && echo ok)" "ok"
+: > "$HOME/stopped"; "$C" read nd >/dev/null
+
+# read notes are kept: the last 2,000, all names together
+"$C" send na ne first "$(cat "$T/text")" >/dev/null; "$C" send na ne second $'b\n\n' >/dev/null; "$C" send na nf other x >/dev/null; out="$("$C" read ne; echo .)"; "$C" read nf >/dev/null; rm="$(cksum < "$LOG")$(cksum < "$TELEX_DIR/read.jsonl")"
+again="$(CLAUDE_CODE_SESSION_ID=S-LOOK "$C" read NE 2; echo .)"; mid="${out#*$'\n'}"; mid="${mid%%You are ne. *}."
+check "reading again shows the same bytes, and links and changes nothing" "$([ "$again" = "$mid" ] && echo same)/$([ "$rm" = "$(cksum < "$LOG")$(cksum < "$TELEX_DIR/read.jsonl")" ] && echo same)" "same/same"
+check "the last n of that name only; more than there are gives all" "$("$C" read ne 1 | grep '^--- from na' | sed 's/.*: //')/$("$C" read ne 99 | grep -c '^--- from na')/$("$C" read nobody 3)" "second/2/No read notes kept for nobody."
+check "a count that is not a whole number above 0 is refused" "$(for i in 0 x -1 1.5 ''; do "$C" read ne "$i" >/dev/null 2>&1; echo $?; done | tr '\n' ' ')$("$C" read ne 1 2 >/dev/null 2>&1; echo $?)" "2 2 2 2 2 2"
+check "the first line and the last ones say how to see it again, then how to reply" "$(head -1 <<<"$out")|$(sed -n '/^You are ne/,$p' <<<"$out" | tr '\n' '|')" \
+  "2 new for ne. If any is cut short: telex read ne 2|You are ne. 2 shown; if any is cut short: telex read ne 2. Reply: telex send ne <to> <<'TELEX'|Re: <subject>||<text>|TELEX|.|"
+check "an empty read says how to wait and how to look back" "$("$C" read ne)" "No unread mail for ne. To wait for mail, end your turn: it wakes you. To see your last 5 notes again: telex read ne 5"
+"$C" send na ng unsaved x >/dev/null; mkdir "$TELEX_DIR/read.tmp"; out="$("$C" read ng 2>/dev/null)"; rmdir "$TELEX_DIR/read.tmp"
+check "notes that cannot be kept stay unread, and it says so" "$(grep -c 'stay unread' <<<"$out")/$(grep -c 'You are' <<<"$out")/$(unread ng)" "1/0/1"
+jq -nc 'range(2100) | {ts: "2026-01-01T00:00:00Z", from: "na", to: "nh", subject: "\(.)", body: ""}' > "$TELEX_DIR/read.jsonl"; "$C" send na ni new x >/dev/null; "$C" read ni >/dev/null
+check "only the last 2,000 are kept" "$(count "$TELEX_DIR/read.jsonl")/$(head -1 "$TELEX_DIR/read.jsonl" | jq -r .subject)/$("$C" read ni 5 | grep -c new)" "2000/101/1"
 
 # an agent's send is refused while mail from its recipient waits unread for it: the sender gets a note instead; receipts and session-less senders pass
 : > "$HOME/stopped"; W() { CLAUDE_CODE_SESSION_ID=S-WK "$C" "$@"; }; W read wk >/dev/null; CLAUDE_CODE_SESSION_ID=S-LD "$C" read ld >/dev/null
@@ -424,6 +470,8 @@ check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to 
 second line" >/dev/null
 sent="$?"; check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
 second line"
+"$A" send ann ben@m2host < <(printf 'by block\n\n'; cat "$T/text") >/dev/null
+check "a block crosses intact" "$?/$([ "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "by block") | .body')" = "$(cat "$T/text")" ] && echo same)" "0/same"
 echo '{"from":"olga","to":"telex","subject":"join","body":"ssh:someone@127.0.0.1"}' >> "$LOG"; o="$("$A" send ann olga v4 x)"
 check "a leftover v0.4 ssh link is dead: the mail stays here" "$o $(grep -c '"to":"olga"' "$M2/.telex/telex.jsonl")/$(grep -c '"to":"olga"' "$LOG")" "Sent to olga. 0/1"
 onB "$B" read ben >/dev/null; n="$(count "$M2/.telex/telex.jsonl")"; new() { echo $(( $(count "$M2/.telex/telex.jsonl") - n )); }
