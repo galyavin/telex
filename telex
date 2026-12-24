@@ -253,7 +253,7 @@ case "$cmd" in
     msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1. To wait for mail, end your turn: it wakes you. To see your last 5 notes again: $CMD read $1 5"; exit 0; }
     n="$(printf '%s\n' "$msgs" | jq -n '[foreach inputs as $m (0; . + ($m.subject + $m.body | length)) | select(. <= 12000)]
       | [length, 1] | max')" || exit 1                  # show the first messages that fit ~12 KB, at least one
-    shown="$(printf '%s\n' "$msgs" | head -n "$n")"; echo "$n new for $1. If any is cut short: $CMD read $1 $n"; jq -r "$SHOW" <<<"$shown" || exit 1
+    shown="$(printf '%s\n' "$msgs" | head -n "$n")"; echo "$n new for $1. The end is marked 'You are $1.' If you do not see that, this was cut; run: $CMD read $1 $n"; jq -r "$SHOW" <<<"$shown" || exit 1
     left=$(( $(printf '%s\n' "$msgs" | wc -l) - n ))
     { cat "$DIR/read.jsonl" 2>/dev/null; printf '%s\n' "$shown"; } | tail -n 2000 > "$DIR/read.tmp" && mv "$DIR/read.tmp" "$DIR/read.jsonl" && compact "$1" "$n" || { echo "Could not keep these in $DIR/read.jsonl, so they stay unread."; exit 1; }; jq -c 'select(.receipt == "ask") | {from, subject}' <<<"$shown" >&3
     echo "You are $1. $n shown; if any is cut short: $CMD read $1 $n. Reply: $(how "$1" "<to>" "Re: <subject>")"

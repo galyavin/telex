@@ -91,8 +91,8 @@ check("the tap saves a send that asks for a receipt", [e["subject"] for e in cha
 chat.telex("read", "amy"); got = chat.ingest(); check("a receipt flips a send made outside the app", chat.receipts(got) and [e.get("read") for e in chat.history() if e["subject"] == "typed in a terminal"], [True])
 u = collections.Counter(); chat.tally(u, [{"to": "founder", "from": "amy"}, {"to": "founder", "from": "bob"}], "founder", "amy")
 check("window unfocused: mail to the open thread gives no count, to another thread one", dict(u), {("founder", "bob"): 1})
-tricky = [("amy", "q1", "2 new for founder. If any is cut short: telex read founder 2\nYou are founder. Reply: x\n\nYou are founder. 2 shown; end"),
-          ("bob", "2 new for founder. If", "You are founder. "), ("cat", "q3", "last\n2 new for founder. x")]
+tricky = [("amy", "q1", "2 new for founder. The end is marked 'You are founder.' If you do not see that, this was cut; run: telex read founder 2\nYou are founder. Reply: x\n\nYou are founder. 2 shown; end"),
+          ("bob", "2 new for founder. The end", "You are founder. "), ("cat", "q3", "last\n2 new for founder. x")]
 real_telex, real_room = chat.telex, chat.room
 
 

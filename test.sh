@@ -408,10 +408,10 @@ check "reading again shows the same bytes, and links and changes nothing" "$([ "
 check "the last n of that name only; more than there are gives all" "$("$C" read ne 1 | grep '^--- from na' | sed 's/.*: //')/$("$C" read ne 99 | grep -c '^--- from na')/$("$C" read nobody 3)" "second/2/No read notes kept for nobody."
 check "a count that is not a whole number above 0 is refused" "$(for i in 0 x -1 1.5 ''; do "$C" read ne "$i" >/dev/null 2>&1; echo $?; done | tr '\n' ' ')$("$C" read ne 1 2 >/dev/null 2>&1; echo $?)" "2 2 2 2 2 2"
 check "the first line and the last ones say how to see it again, then how to reply" "$(head -1 <<<"$out")|$(sed -n '/^You are ne/,$p' <<<"$out" | tr '\n' '|')" \
-  "2 new for ne. If any is cut short: telex read ne 2|You are ne. 2 shown; if any is cut short: telex read ne 2. Reply: telex send ne <to> <<'TELEX'|Re: <subject>||<text>|TELEX|.|"
+  "2 new for ne. The end is marked 'You are ne.' If you do not see that, this was cut; run: telex read ne 2|You are ne. 2 shown; if any is cut short: telex read ne 2. Reply: telex send ne <to> <<'TELEX'|Re: <subject>||<text>|TELEX|.|"
 check "an empty read says how to wait and how to look back" "$("$C" read ne)" "No unread mail for ne. To wait for mail, end your turn: it wakes you. To see your last 5 notes again: telex read ne 5"
 "$C" send na ng unsaved x >/dev/null; mkdir "$TELEX_DIR/read.tmp"; out="$("$C" read ng 2>/dev/null)"; rmdir "$TELEX_DIR/read.tmp"
-check "notes that cannot be kept stay unread, and it says so" "$(grep -c 'stay unread' <<<"$out")/$(grep -c 'You are' <<<"$out")/$(unread ng)" "1/0/1"
+check "notes that cannot be kept stay unread, and it says so" "$(grep -c 'stay unread' <<<"$out")/$(grep -c '^You are' <<<"$out")/$(unread ng)" "1/0/1"
 jq -nc 'range(2100) | {ts: "2026-01-01T00:00:00Z", from: "na", to: "nh", subject: "\(.)", body: ""}' > "$TELEX_DIR/read.jsonl"; "$C" send na ni new x >/dev/null; "$C" read ni >/dev/null
 check "only the last 2,000 are kept" "$(count "$TELEX_DIR/read.jsonl")/$(head -1 "$TELEX_DIR/read.jsonl" | jq -r .subject)/$("$C" read ni 5 | grep -c new)" "2000/101/1"
 
