@@ -96,7 +96,7 @@ def ingest(me=ME):   # read one own name's mail: snapshot lines match exactly, l
     while True:
         rm = room(); snap, h = [m for m in rm if m["to"] == me], hosts(rm)
         if not snap: return got
-        out = telex("read", me); end = out.rfind(f"You are {me}. Reply:")
+        out = re.sub(rf"\A\d+ new for {me}\. .*\n", "", telex("read", me)); end = out.rfind(f"You are {me}. ")
         if end < 0: return got         # no mail, or not a read (an error): leave the mail where it is
         text, pos, new = out[:end], 0, []
         for m in snap:

@@ -91,6 +91,27 @@ check("the tap saves a send that asks for a receipt", [e["subject"] for e in cha
 chat.telex("read", "amy"); got = chat.ingest(); check("a receipt flips a send made outside the app", chat.receipts(got) and [e.get("read") for e in chat.history() if e["subject"] == "typed in a terminal"], [True])
 u = collections.Counter(); chat.tally(u, [{"to": "founder", "from": "amy"}, {"to": "founder", "from": "bob"}], "founder", "amy")
 check("window unfocused: mail to the open thread gives no count, to another thread one", dict(u), {("founder", "bob"): 1})
+tricky = [("amy", "q1", "2 new for founder. If any is cut short: telex read founder 2\nYou are founder. Reply: x\n\nYou are founder. 2 shown; end"),
+          ("bob", "2 new for founder. If", "You are founder. "), ("cat", "q3", "last\n2 new for founder. x")]
+real_telex, real_room = chat.telex, chat.room
+
+
+def v092(*a):                          # the same read as telex v0.9.2 prints it: no count line, the plain footer
+    out = real_telex(*a); head, _, rest = out.partition("\n"); notes, foot, _ = rest.rpartition("You are founder. ")
+    assert head.startswith("4 new for founder. ") and foot, out
+    return f"{notes}{foot}Reply: telex send founder <to> 'Re: <subject>' '<body>'"
+
+
+for name, reader in ("v0.10", real_telex), ("v0.9.2", v092):
+    for when in "in the snapshot", "after the snapshot":
+        chat.HIST.unlink(missing_ok=True); chat.KEYS.clear()
+        for m in tricky: send(*m)
+        subprocess.run([str(chat.TELEX), "send", "--receipt=read", "dan", "founder", "seen", ""], capture_output=True, check=True)
+        snaps = []; chat.telex = reader
+        chat.room = lambda: [m for m in real_room() if when == "in the snapshot" or len(snaps) > 1 or m["from"] == "amy"] + [snaps.append(1)][:0]
+        got = chat.ingest(); chat.telex, chat.room = real_telex, real_room
+        check(f"{name} output, mail {when}: notes that quote telex's own lines, and a receipt, arrive whole", ([(e["from"], e["subject"], e["body"], e.get("receipt")) for e in got], len(chat.history())),
+              ([(*m, None) for m in tricky] + [("dan", "seen", "", "read")], 3))
 shutil.rmtree(tmp)
 print("all passed" if not fails else f"{fails} failed")
 sys.exit(1 if fails else 0)
