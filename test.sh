@@ -393,9 +393,9 @@ check "the text comes from a pipe or file with a subject alone or -; text given 
 CLAUDE_CODE_SESSION_ID=S-NC "$C" read nc >/dev/null; echo S-NC > "$HOME/stopped"; : > "$FAKE_LOG"; rm="$(cksum < "$LOG")"; r=""
 no() { out="$("$@" 2>&1)"; r="$r$?$(grep -ci '^\(telex: \)\{0,1\}not sent' <<<"$out")$(same) "; }
 "$C" send na nc </dev/null >/dev/null 2>&1; r="$?$(same) "
-no "$C" send na nc s - </dev/null; no sh -c 'printf "" | "$1" send na nc' _ "$C"; no sh -c 'echo | "$1" send na nc s' _ "$C"; no sh -c 'echo x | "$1" send na nc s it s broken' _ "$C"
+no "$C" send na nc s - </dev/null; no sh -c 'printf "" | "$1" send na nc' _ "$C"; no sh -c 'echo | "$1" send na nc s' _ "$C"; no sh -c 'echo x | "$1" send na nc s it s broken' _ "$C"; no sh -c 'printf "s\n\nhalf\0lost\n" | "$1" send na nc' _ "$C"
 no sh -c 'perl -e "print qq(s\n\n), q(x) x 1500000" | "$1" send na nc' _ "$C"
-check "refused, nothing stored: nothing given / - without a pipe / empty / only a newline / loose words / too long" "$r" "2same 11same 11same 11same 11same 11same "
+check "refused, nothing stored: nothing given / - without a pipe / empty / only a newline / loose words / a NUL byte in it / too long" "$r" "2same 11same 11same 11same 11same 11same 11same "
 sleep 0.5; check "a refused note wakes nobody" "$(count "$FAKE_LOG")" "0"
 n=125000; perl -e 'print "\"" x shift' $n > "$T/big"; out="$("$C" send na nd big < "$T/big" 2>&1)"; rc=$?; got="$(rows 'select(.to == "nd") | .body | length')"
 check "a text that only gets too long as a line is stored whole or refused, never half" "$([ "$rc/$got" = "0/$n" ] || { [ "$rc/$got" = 1/ ] && grep -q 'too long' <<<"$out"; } && echo ok)" "ok"
