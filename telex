@@ -170,7 +170,7 @@ case "$cmd" in
     read -r sid ev <<<"$(jq -r '"\(.session_id // "") \(.hook_event_name // "")"' 2>/dev/null)"; f="$DIR/.listen-$sid"; read -r w g n 2>/dev/null < "$f"   # "drive <pgid> <name>": a headless turn holds the lock
     [ -n "$sid" ] && grep -qF "claude:$sid" "$LOG" 2>/dev/null || exit 0      # non-members leave fast; this session is open, so stand a drive down (not from the turn's own hook):
     [ "${w:-}" = drive ] && [ "${CLAUDE_CODE_ENTRYPOINT:-}" != sdk-cli ] && ! "${TRY[@]}" "$f" true && halt "$n" && kill -TERM -"$g" 2>/dev/null && "${WAIT[@]}" "$f" true
-    [ "$ev" = Stop ] || touch -t 200001010000 "$f"                       # a failed turn or a reopened session: the old date starts the ring count again, in a running listener too
+    [ "$ev" != SessionStart ] || touch -t 200001010000 "$f"              # a reopened session: the old date starts the ring count again, in a running listener too. Not a failed turn: if every turn fails, the rings would never end
     "${TRY[@]}" "$f" "$0" _listen "$sid"                                # one listener per session
     rc=$?; exit $(( rc == 75 ? 0 : rc )) ;;                                   # 75: a listener, or the drive of a headless wake, holds it
   install)

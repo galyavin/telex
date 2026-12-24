@@ -113,17 +113,19 @@ sleep 1; hookin S-B | "$C" listen; check "listener: only one runs" "$?" "0"
 check "listener: rings while its window waits for its user (Claude holds the ring until the prompt is answered)" "$(cat "$T/rang")" "2"
 "$C" send bob bea unk x >/dev/null; hookin S-B | CLAUDE_CODE_EXECPATH=/bin/false perl -e 'alarm 8; exec @ARGV' "$C" listen 2>/dev/null
 check "listener: rings when the session list can't be read" "$?" "2"; "$C" read bea >/dev/null
-# the same newest mail rings at most 3 times per name; new mail, a failed turn or a reopened session starts the count again
+# the same newest mail rings at most 3 times per name; new mail or a reopened session starts the count again, a failed turn does not
 hk() {                                       # one hook event, given 2 s: prints the name rung, or nothing; then no listener is left
   echo "{\"session_id\":\"S-R\",\"hook_event_name\":\"$1\"}" | "$C" listen > "$T/hk" 2>&1 & local i p=$!
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
   pkill -f '_listen S-R$'; wait "$p" 2>/dev/null; sed -n 's/.* read //p' "$T/hk"; }
-hk3() { echo "$(hk Stop)$(hk Stop)$(hk Stop)$(hk Stop)"; }
+hk3() { local e="${1:-Stop}"; echo "$(hk "$e")$(hk "$e")$(hk "$e")$(hk "$e")"; }   # four turns that end with event $1
 CLAUDE_CODE_SESSION_ID=S-R "$C" read r1 >/dev/null; "$C" send bob r1 one x >/dev/null; a="$(hk3)"; "$C" send bob r1 two x >/dev/null
 check "listener: the same mail rings 3 times, then not; new mail rings again" "$a/$(hk3)" "r1r1r1/r1r1r1"
-check "listener: past the limit, a failed turn or a reopened session starts the count again" "$(hk StopFailure)$(hk3)/$(hk SessionStart)$(hk3)" "r1r1r1/r1r1r1"
+"$C" send bob r1 three x >/dev/null; a="$(hk3 StopFailure)"; "$C" send bob r1 four x >/dev/null
+check "listener: when every turn fails, the same mail still rings only 3 times; new mail rings again" "$a/$(hk3 StopFailure)" "r1r1r1/r1r1r1"
+check "listener: past the limit, a reopened session starts the count again" "$(hk SessionStart)$(hk3)" "r1r1r1"
 ( echo '{"session_id":"S-R","hook_event_name":"Stop"}' | "$C" listen >/dev/null 2>&1; echo $? > "$T/quiet" ) & q=$!
-sleep 1; echo '{"session_id":"S-R","hook_event_name":"StopFailure"}' | "$C" listen 2>/dev/null; sleep 2; pkill -f '_listen S-R$'; wait "$q"; check "listener: a failed turn starts the count again in a quiet listener that is still running" "$(cat "$T/quiet")" "2"
+sleep 1; echo '{"session_id":"S-R","hook_event_name":"SessionStart"}' | "$C" listen 2>/dev/null; sleep 2; pkill -f '_listen S-R$'; wait "$q"; check "listener: a reopened session starts the count again in a quiet listener that is still running" "$(cat "$T/quiet")" "2"
 CLAUDE_CODE_SESSION_ID=S-R "$C" read r2 >/dev/null; "$C" send bob r2 newer x >/dev/null; hk SessionStart >/dev/null
 check "listener: two names on one session are both rung" "$(for i in 1 2 3 4 5 6; do hk Stop; done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}')" "r1:2 r2:3 "
 "$C" read r1 >/dev/null; "$C" read r2 >/dev/null
