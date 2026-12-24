@@ -170,7 +170,7 @@ case "$cmd" in
     deliver "$from" "$to" "$msg" "ts:$ip" ;;
   read)
     [ $# -eq 1 ] || [[ $# -eq 2 && "$2" =~ ^[1-9][0-9]*$ ]] || usage; set -- "$(lower "$1")" "${2:-}"; valid "$1"; room
-    [ -z "$2" ] || { jq -Rnre --arg c "$1" --argjson n "$2" "[inputs | fromjson? | select(.to == \$c)][-\$n:][] | $SHOW" "$DIR/read.jsonl" 2>/dev/null || echo "No read notes kept for $1."; exit; }
+    [ -z "$2" ] || { shown="$(LOG="$DIR/read.jsonl" unread "$1" 2>/dev/null | tail -n "$2")"; [ -n "$shown" ] && jq -r "$SHOW" <<<"$shown" || echo "No read notes kept for $1."; exit; }
     { rq="$(locked _read "$1" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
     grep . <<<"$rq" | while IFS= read -r r; do "$0" send --receipt=read "$1" "$(jq -r .from <<<"$r")" "$(jq -r .subject <<<"$r")" </dev/null >/dev/null 2>&1; done ;;
   listen)

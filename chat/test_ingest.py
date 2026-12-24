@@ -107,8 +107,7 @@ for name, reader in ("v0.10", real_telex), ("v0.9.2", v092):
         chat.HIST.unlink(missing_ok=True); chat.KEYS.clear()
         for m in tricky: send(*m)
         subprocess.run([str(chat.TELEX), "send", "--receipt=read", "dan", "founder", "seen", ""], capture_output=True, check=True)
-        snaps = []; chat.telex = reader
-        chat.room = lambda: [m for m in real_room() if when == "in the snapshot" or len(snaps) > 1 or m["from"] == "amy"] + [snaps.append(1)][:0]
+        chat.telex = reader; chat.room = lambda: [m for m in real_room() if when == "in the snapshot" or m["from"] == "amy"]
         got = chat.ingest(); chat.telex, chat.room = real_telex, real_room
         check(f"{name} output, mail {when}: notes that quote telex's own lines, and a receipt, arrive whole", ([(e["from"], e["subject"], e["body"], e.get("receipt")) for e in got], len(chat.history())),
               ([(*m, None) for m in tricky] + [("dan", "seen", "", "read")], 3))
