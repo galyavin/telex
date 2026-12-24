@@ -394,12 +394,17 @@ CLAUDE_CODE_SESSION_ID=S-NC "$C" read nc >/dev/null; echo S-NC > "$HOME/stopped"
 no() { out="$("$@" 2>&1)"; r="$r$?$(grep -ci '^\(telex: \)\{0,1\}not sent' <<<"$out")$(same) "; }
 "$C" send na nc </dev/null >/dev/null 2>&1; r="$?$(same) "
 no "$C" send na nc s - </dev/null; no sh -c 'printf "" | "$1" send na nc' _ "$C"; no sh -c 'echo | "$1" send na nc s' _ "$C"; no sh -c 'echo x | "$1" send na nc s it s broken' _ "$C"; no sh -c 'printf "s\n\nhalf\0lost\n" | "$1" send na nc' _ "$C"
-no sh -c 'perl -e "print qq(s\n\n), q(x) x 1500000" | "$1" send na nc' _ "$C"
-check "refused, nothing stored: nothing given / - without a pipe / empty / only a newline / loose words / a NUL byte in it / too long" "$r" "2same 11same 11same 11same 11same 11same 11same "
+no sh -c 'perl -e "print qq(s\n\n), q(x) x 1500000" | "$1" send na nc' _ "$C"; no sh -c 'printf "\n\n \n" | "$1" send na nc s' _ "$C"
+check "refused, nothing stored: nothing given / - without a pipe / empty / only a newline / loose words / a NUL byte in it / too long / only blank lines" "$r" "2same 11same 11same 11same 11same 11same 11same 11same "
+r=""; for i in '\n' '\n\n' ' \ntext\n' '\nS\n\ntext\n'; do no sh -c 'printf "$2" | "$1" send na nc' _ "$C" "$i"; r="$r$(grep -c 'the first line is the subject' <<<"$out") "; done
+check "a block with an empty first line is refused, and it says that line is the subject" "$r" "11same 1 11same 1 11same 1 11same 1 "
 sleep 0.5; check "a refused note wakes nobody" "$(count "$FAKE_LOG")" "0"
 n=125000; perl -e 'print "\"" x shift' $n > "$T/big"; out="$("$C" send na nd big < "$T/big" 2>&1)"; rc=$?; got="$(rows 'select(.to == "nd") | .body | length')"
 check "a text that only gets too long as a line is stored whole or refused, never half" "$([ "$rc/$got" = "0/$n" ] || { [ "$rc/$got" = 1/ ] && grep -q 'too long' <<<"$out"; } && echo ok)" "ok"
 : > "$HOME/stopped"; "$C" read nd >/dev/null
+
+printf '\n\ntext\n' | "$C" send na nb lead >/dev/null; "$C" send na nb none '' </dev/null >/dev/null; echo subject | "$C" send na nb >/dev/null
+check "still accepted: blank lines above the text when the subject is an argument, '' as the text, a block with only a subject" "$(rows 'select(.to == "nb") | [.subject, .body] | tojson' | tr '\n' ' ')" '["lead","\n\ntext"] ["none",""] ["subject",""] '; "$C" read nb >/dev/null
 
 # read notes are kept: the last 2,000, all names together
 "$C" send na ne first "$(cat "$T/text")" >/dev/null; "$C" send na ne second $'b\n\n' >/dev/null; "$C" send na nf other x >/dev/null; out="$("$C" read ne; echo .)"; "$C" read nf >/dev/null; rm="$(cksum < "$LOG")$(cksum < "$TELEX_DIR/read.jsonl")"

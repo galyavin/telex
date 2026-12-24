@@ -148,8 +148,8 @@ case "$cmd" in
     rc=""; case "${1:-}" in --receipt) rc=ask; shift ;; --receipt=read) rc=read; shift ;; esac   # =read: only read sends it
     [ $# -ge 2 ] || usage; b="${4-}"; [ $# -le 4 ] || { echo "Not sent: a quote in your text ended it early. Send it like this:"; how "$1" "$2"; exit 1; }
     if [ "${4--}" = - ] && { [ -p /dev/stdin ] || [ -f /dev/stdin ]; }; then     # a heredoc or pipe holds the text, and above it the subject when that is not given
-      b=""; IFS= read -r -d '' -t 10 b; [ $? = 1 ] && [[ -n "$b" && "$b" != $'\n' ]] || die "not sent: the text is missing or incomplete. For a note with no text, add ''"
-      [[ "$b" != *$'\n' ]] || b="${b%?}"; [ $# -ge 3 ] || { set -- "$1" "$2" "${b%%$'\n'*}"; b="${b:${#3}+1}"; [[ "$b" != $'\n'* ]] || b="${b:1}"; }   # not ${b#<newline>}: slow on a long text
+      b=""; IFS= read -r -d '' -t 10 b; [ $? = 1 ] && [ -n "$b" ] && [[ $# -lt 3 || "$b" == *[![:space:]]* ]] || die "not sent: the text is missing or incomplete. For a note with no text, add ''"
+      [[ "$b" != *$'\n' ]] || b="${b%?}"; [ $# -ge 3 ] || { set -- "$1" "$2" "${b%%$'\n'*}"; b="${b:${#3}+1}"; [[ "$b" != $'\n'* ]] || b="${b:1}"; [[ "$3" == *[![:space:]]* ]] || die "not sent: the first line is the subject, and it is empty"; }   # not ${b#<newline>}: slow on a long text
     elif [ "$b" = - ]; then die "not sent: - takes the text from a pipe or a file, and there is none"; fi; [ $# -ge 3 ] || usage; host=""; [[ "$2" == *@* ]] && host="${2##*@}"
     set -- "$(lower "$1")" "$(lower "${2%%@*}")" "$3"; valid "$1"; valid "$2"; room
     [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
