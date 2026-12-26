@@ -304,8 +304,8 @@ if command -v node >/dev/null || [ -n "${CI:-}" ]; then
   PI_SESSION_ID=F-1 "$C" read pf >/dev/null; PI_SESSION_ID=F-1 "$C" read pg >/dev/null
   cat > "$T/pi.mjs" <<'JS'
 const [ext, C] = process.argv.slice(2), { execFileSync } = await import("node:child_process");
-const ticks = [], on = {}, log = []; let idle = true; globalThis.setInterval = f => (ticks.push(f), {});
-(await import(ext)).default({ on: (e, f) => (on[e] = f), sendUserMessage: (m, o) => log.push((o ? "steer " : "ring ") + m.split(" ")[0]) });
+const ticks = [], on = {}, log = []; let idle = true, fail = false; globalThis.setInterval = f => (ticks.push(f), {});
+(await import(ext)).default({ on: (e, f) => (on[e] = f), sendUserMessage: (m, o) => { if (fail) throw fail = false; log.push((o ? "steer " : "ring ") + m.split(" ")[0]); } });
 on.session_start({}, { hasUI: true, sessionManager: { getSessionId: () => "F-1" }, isIdle: () => idle, abort: () => log.push("abort") });
 const step = (s, to = "pf") => { if (s) execFileSync(C, ["send", "bob", to, s, "x"]); ticks[0](); return new Promise(r => setTimeout(r, 500)); };
 const read = () => execFileSync(C, ["read", "pf"]), end = async () => { idle = true; on.agent_settled?.(); await step(); on.agent_settled?.(); }, turn = () => { log.push("|"); idle = false; };
@@ -318,6 +318,9 @@ read(); execFileSync(C, ["read", "pg"]); await step("URGENT: u");               
 await end(); read(); await step();
 turn(); await step("plain"); await step("INTERRUPT: i"); await step("noise", "pfo"); await end();   // passes a waiting notice, aborts once
 idle = false; await step("during the read"); await step("noise", "pfo"); await end();   // no abort of the read turn
+turn(); await step(); read(); await step("INTERRUPT: again");                     // the first is read, and another comes before the next look
+await end(); read(); log.push("|"); await step("INTERRUPT: at idle"); idle = false; await step("noise", "pfo");   // the turn of a ring is neither aborted
+await end(); read(); fail = true; await step("at idle"); await step(); idle = false; await step("noise", "pfo");   // nor told twice; a failed send is tried again
 console.log(log.join(" "));
 JS
   pi="$(node "$T/pi.mjs" "$SRC/pi/telex.ts" "$C" 2>&1)"; part() { echo "$pi" | cut -d'|' -f"$1" | xargs; }
@@ -326,6 +329,8 @@ JS
   check "mail a Pi turn left unread rings once when it ends" "$(part 3)" "ring New"
   check "a later Pi turn is told too, and again for mail that comes right after the read" "$(part 4)" "steer New steer New ring New"
   check "an INTERRUPT passes a waiting notice, aborts once, and does not abort the read turn" "$(part 5)" "steer New abort ring Interrupt ring Interrupt"
+  check "an INTERRUPT that comes right after the last one was read still aborts" "$(part 6)" "abort ring Interrupt"
+  check "the turn of a ring is not aborted or told again, and a failed ring is tried again" "$(part 7)" "ring Interrupt ring New"
   "$C" read pf >/dev/null; "$C" read pg >/dev/null; "$C" read pfo >/dev/null
 else echo "skip the Pi extension test: no node"; fi
 
