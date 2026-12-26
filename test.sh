@@ -308,11 +308,11 @@ const ticks = [], on = {}, log = []; let idle = true; globalThis.setInterval = f
 (await import(ext)).default({ on: (e, f) => (on[e] = f), sendUserMessage: (m, o) => log.push((o ? "steer " : "ring ") + m.split(" ")[0]) });
 on.session_start({}, { hasUI: true, sessionManager: { getSessionId: () => "F-1" }, isIdle: () => idle, abort: () => log.push("abort") });
 const step = (s, to = "pf") => { if (s) execFileSync(C, ["send", "bob", to, s, "x"]); ticks[0](); return new Promise(r => setTimeout(r, 500)); };
-const read = () => execFileSync(C, ["read", "pf"]), end = async () => { idle = true; on.agent_settled?.(); await step(); on.agent_settled?.(); }, turn = () => { log.push("|"); idle = false; on.agent_start?.(); };
+const read = () => execFileSync(C, ["read", "pf"]), end = async () => { idle = true; on.agent_settled?.(); await step(); }, turn = () => { log.push("|"); idle = false; on.agent_start?.(); };
 await step("hi"); for (const i of [1, 2, 3, 4]) await step("noise", "pfo");      // failed turns, other traffic
 await step("second");                                                             // new mail rings once more
 turn(); read(); await step("one"); for (const to of ["pf", "pg", "pfo"]) await step("more", to);   // a busy turn is told once, also when more mail comes, on another name too
-log.push("|"); await end(); await step("noise", "pfo");                           // it failed before the read, and so did the turn of the ring: one ring, then silence
+log.push("|"); await end(); await end(); await step("noise", "pfo");                           // it failed before the read, and so did the turn of the ring: one ring, then silence
 await step(); turn(); await step();                                               // the next turn is told of the old mail, with no change in the room
 read(); execFileSync(C, ["read", "pg"]); await step("URGENT: u");                 // read, and new mail before the next look
 await end(); read(); await step();
@@ -321,6 +321,7 @@ idle = false; await step("during the read"); await step("noise", "pfo"); await e
 turn(); await step(); read(); await step("INTERRUPT: again");                     // the first is read, and another comes before the next look
 await end(); read(); log.push("|"); await step("INTERRUPT: at idle"); idle = false; await step("noise", "pfo");   // the turn of a ring is neither aborted
 await end(); read(); await step("at idle"); idle = false; await step("noise", "pfo");   // nor told twice
+await end(); read(); log.push("|"); await step("INTERRUPT: unread"); turn(); await step(); await end(); turn(); await step(); await step("more");   // the turn of the ring fails before the read
 console.log(log.join(" "));
 JS
   pi="$(node "$T/pi.mjs" "$SRC/pi/telex.ts" "$C" 2>&1)"; part() { echo "$pi" | cut -d'|' -f"$1" | xargs; }
@@ -331,6 +332,7 @@ JS
   check "an INTERRUPT passes a waiting notice, aborts once, and does not abort the read turn" "$(part 5)" "steer New abort ring Interrupt ring Interrupt"
   check "an INTERRUPT that comes right after the last one was read still aborts" "$(part 6)" "abort ring Interrupt"
   check "the turn of a ring is not aborted or told again" "$(part 7)" "ring Interrupt ring New"
+  check "a later turn is told once of an INTERRUPT left unread, and is not aborted" "$(part 8)/$(part 9)/$(part 10)" "ring Interrupt//steer Interrupt"
   "$C" read pf >/dev/null; "$C" read pg >/dev/null; "$C" read pfo >/dev/null
 else echo "skip the Pi extension test: no node"; fi
 

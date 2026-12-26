@@ -27,7 +27,7 @@ export default function (pi: any) {
               if (!notice) return;
               if (ctx.isIdle()) {                             // mail a turn was told about but left unread rings once here; a turn that fails is not rung again
                 if (key !== rung) { pi.sendUserMessage(notice); rung = key; told = cut = note; }
-              } else if (hard) { if (note !== cut) { cut = note; ctx.abort(); } }   // like Esc, once: it rings when idle, and the turn that reads it goes on
+              } else if (hard && note !== cut) { cut = told = note; ctx.abort(); }   // like Esc, once: it rings when idle, and the turn that reads it goes on
               else if (note !== told) { pi.sendUserMessage(notice, { deliverAs: "steer" }); told = note; }   // one notice until that note is read
             } catch {}                                        // only an extension that Pi has replaced throws here
           });
