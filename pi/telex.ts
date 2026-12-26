@@ -10,6 +10,7 @@ const size = () => { try { return statSync(`${dir}/telex.jsonl`).size; } catch {
 export default function (pi: any) {
   let timer: ReturnType<typeof setInterval> | undefined, seen = -1, told = "";   // seen: room size at the last look; told: the note this turn was told about
   pi.on("agent_settled", () => { seen = -1; told = ""; });   // the turn is over, retries too: look again, and the next turn is told again
+  pi.on("agent_start", () => { seen = -1; });                 // a new turn is told of mail that a failed one left unread
   pi.on("session_start", (_event: any, ctx: any) => {         // Pi rebuilds extensions on /new, /resume and fork
     if (!ctx.hasUI) return;                                   // print and JSON runs are left alone
     const session = `pi:${ctx.sessionManager.getSessionId()}`;

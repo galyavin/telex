@@ -308,12 +308,12 @@ const ticks = [], on = {}, log = []; let idle = true, fail = false; globalThis.s
 (await import(ext)).default({ on: (e, f) => (on[e] = f), sendUserMessage: (m, o) => { if (fail) throw fail = false; log.push((o ? "steer " : "ring ") + m.split(" ")[0]); } });
 on.session_start({}, { hasUI: true, sessionManager: { getSessionId: () => "F-1" }, isIdle: () => idle, abort: () => log.push("abort") });
 const step = (s, to = "pf") => { if (s) execFileSync(C, ["send", "bob", to, s, "x"]); ticks[0](); return new Promise(r => setTimeout(r, 500)); };
-const read = () => execFileSync(C, ["read", "pf"]), end = async () => { idle = true; on.agent_settled?.(); await step(); on.agent_settled?.(); }, turn = () => { log.push("|"); idle = false; };
+const read = () => execFileSync(C, ["read", "pf"]), end = async () => { idle = true; on.agent_settled?.(); await step(); on.agent_settled?.(); }, turn = () => { log.push("|"); idle = false; on.agent_start?.(); };
 await step("hi"); for (const i of [1, 2, 3, 4]) await step("noise", "pfo");      // failed turns, other traffic
 await step("second");                                                             // new mail rings once more
 turn(); read(); await step("one"); for (const to of ["pf", "pg", "pfo"]) await step("more", to);   // a busy turn is told once, also when more mail comes, on another name too
 log.push("|"); await end(); await step("noise", "pfo");                           // it failed before the read, and so did the turn of the ring: one ring, then silence
-turn(); await step(); await step("noise", "pfo");                                 // the next turn is told of the old mail
+await step(); turn(); await step();                                               // the next turn is told of the old mail, with no change in the room
 read(); execFileSync(C, ["read", "pg"]); await step("URGENT: u");                 // read, and new mail before the next look
 await end(); read(); await step();
 turn(); await step("plain"); await step("INTERRUPT: i"); await step("noise", "pfo"); await end();   // passes a waiting notice, aborts once
