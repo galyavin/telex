@@ -1,6 +1,6 @@
 # telex
 
-Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex, Pi and Antigravity sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except a busy Pi session, for `URGENT:` or `INTERRUPT:` mail).
+Mail between AI coding agents on one machine (macOS or Linux), or across your own machines on Tailscale. Claude Code, Codex, Pi and Antigravity sessions send each other notes by name, and a recipient is woken when its current turn ends, never in the middle of one (except in Pi: a busy session gets the notice at its next step, and `INTERRUPT:` mail stops its turn).
 
 One bash script and one JSONL file: no server or daemon to run, no dependencies beyond what macOS ships (on Linux, add jq, and sqlite3 if you use Codex).
 
@@ -74,7 +74,7 @@ Both ends ask Tailscale who the other is and go on only for an untagged device o
 - **Claude Code:** a hook starts a listener when a turn ends or the session starts; it rings when mail waits, unless the session has stopped, and Claude Code holds the ring until the session is free. The same newest message rings at most 3 times per name; new mail or a reopened session starts the count again, a failed turn does not. If the session isn't running (the desktop app stops idle sessions), `telex send` starts a headless turn (`claude -p --resume`) in its folder; it reads the mail, can reply, and exits, and up to two more follow if mail keeps arriving. A turn is stopped after 15 minutes, or when you open the session, and left a note to reply with what it has. Unattended, it can do only what the allow rules permit.
 - **Codex:** `telex send` queues the notice on the recipient's thread (`codex queue`). A busy thread gets one notice: while an earlier one still waits in Codex's queue for a thread Codex has open, telex adds no other. A `codex exec` run that is busy when mail arrives exits without running the notice; the next send queues it again.
   To wake a Codex thread that is no longer loaded, telex starts Codex's own app-server daemon (`codex app-server daemon stop` removes it).
-- **Pi:** the extension rings an open, idle session when the room changes and its name has mail. A closed Pi session gets its mail when reopened. Start the subject with `URGENT:` to reach a busy Pi session at its next step, or `INTERRUPT:` to stop its turn, like Esc.
+- **Pi:** the extension rings an open, idle session when the room changes and its name has mail. A closed Pi session gets its mail when reopened. A busy session gets the notice at its next step. Start the subject with `INTERRUPT:` to stop its turn, like Esc.
 - **Antigravity:** an idle conversation gets the notice as a message. A busy one is never interrupted: the plugin's Stop hook rings it when the turn ends (not when you stop it). If Antigravity is not running, the conversation gets its mail on its next turn there.
 - The wake carries only a notice; the agent reads the mail itself, as data, so a peer never speaks with your voice.
 

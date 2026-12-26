@@ -278,7 +278,7 @@ case "$cmd" in
         "$2" -p --resume "$1" ${m:+--permission-mode "$m"} "$(notice "$cs")" </dev/null >/dev/null 2>&1
       [ $? = 124 ] && halt "$cs"
     done; : > "$DIR/.listen-$1" ;;
-  _bell)                              # for the Pi extension and the Antigravity Stop hook: the notice for the strongest unread mail on any of this session's names (Interrupt > Urgent > New), then a key that changes with each new one
-    lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))]|select(length>0)|(map([(.subject|if startswith("INTERRUPT:") then 2 elif startswith("URGENT:") then 1 else 0 end),.to])|max) as $s|"\(["New","Urgent","Interrupt"][$s[0]]) telex. Run: \($c) read \($s[1])\n\(length) \(.[-1].ts)"' ;;
+  _bell)                              # for the Pi extension and the Antigravity Stop hook: the notice for the oldest unread mail on any of this session's names (INTERRUPT first), a key that changes with each new one, and that oldest note
+    lines -r --arg n "$(name_of "$1")" --arg c "$CMD" '[inputs|fromjson?|select(.to|IN($n|split("\n")[]))]|select(length>0)|map(select(.subject|startswith("INTERRUPT:"))) as $i|($i+.)[0] as $m|"\(if $i == [] then "New" else "Interrupt" end) telex. Run: \($c) read \($m.to)\n\(length) \(.[-1].ts)\n\($m)"' ;;
   *) usage ;;
 esac
