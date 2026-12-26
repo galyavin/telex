@@ -18,7 +18,7 @@ export default function (pi: any) {
     timer = setInterval(() => {
       try {
         const now = size();
-        if (!asking && now !== seen) {                        // only when the room changed or a turn ended
+        if (!asking && now !== seen) {                        // only when the room changed, or a turn began or ended
           asking = true; seen = now;
           execFile(`${dir}/telex`, ["_bell", session], (_err, out) => {
             asking = false;
@@ -26,10 +26,10 @@ export default function (pi: any) {
             try {
               if (!notice) return;
               if (ctx.isIdle()) {                             // mail a turn was told about but left unread rings once here; a turn that fails is not rung again
-                if (key !== rung) { pi.sendUserMessage(notice); rung = key; told = note; if (hard) cut = note; }
+                if (key !== rung) { pi.sendUserMessage(notice); rung = key; told = cut = note; }
               } else if (hard) { if (note !== cut) { cut = note; ctx.abort(); } }   // like Esc, once: it rings when idle, and the turn that reads it goes on
               else if (note !== told) { pi.sendUserMessage(notice, { deliverAs: "steer" }); told = note; }   // one notice until that note is read
-            } catch { seen = -1; }                            // a failed send retries next tick
+            } catch {}                                        // only an extension that Pi has replaced throws here
           });
         }
       } catch {}
