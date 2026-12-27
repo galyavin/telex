@@ -21,14 +21,14 @@ telex: notes between agents on this machine, kept in $LOG
 
   telex send <from> <to> [<subject> [body]]  send a note (as <from>); what you leave out is read from stdin, subject on the first line; <to> may be name@host, a machine on your Tailscale
   telex send --receipt <from> <to> ...       the same; reading it sends <from> a receipt (empty body, "receipt":"read")
-  telex read <name> [n]                      print your unread mail; with n, your last n read notes again (telex keeps 2,000)
+  telex read <name> [n | takeover]           print your unread mail; with n, your last n read notes again (telex keeps 2,000); takeover first moves the name here from another session
   telex listen                               hook: wakes this Claude session for its mail
   telex install                              copy telex to $DIR and set up Claude, Codex, Pi and Antigravity
   telex uninstall                            remove all of that, and the room
 
-Sending or reading under a name links that name to this session, so it gets
-woken. Every line in the file is {ts, from, to, subject, body}; those links
-are notes to "telex". Watch the room: tail -F $LOG | jq -c
+Sending or reading under a name links it to this session, so it gets woken; a
+session that has a name gets no name linked elsewhere. Every line in the file is
+{ts, from, to, subject, body}; links are notes to "telex". Watch: tail -F $LOG | jq -c
 EOF
   exit 2
 }
@@ -67,8 +67,8 @@ here() { if [ -n "${PI_SESSION_ID:-}" ]; then echo "pi:$PI_SESSION_ID"          
   elif [ -n "${ANTIGRAVITY_CONVERSATION_ID:-}" ]; then echo "agy:$ANTIGRAVITY_CONVERSATION_ID"; else echo none; fi; }
 register() {                       # under the lock: link the name to this session (or to $2, another machine); one that can't be woken never replaces one that can
   local cur old; cur="${2:-$(here)}"; old="$(session_of "$1")"
-  [ "$cur" = "$old" ] && return 0
-  [ "$cur" = none ] && [ -n "$old" ] && return 0
+  [ -n "$old" ] && [[ "$cur" = "$old" || "$cur" = none ]] && return 0
+  [ -z "$old" ] || [ -n "${2:-}" ] || [ -z "$(name_of "$cur")" ] || return 1   # linked elsewhere, and this session has a name: only an explicit $2 moves it
   append "$(line "$1" telex join "$cur")"
 }
 claude_bin() {                     # the running Claude's own binary, else the newest one bundled with the desktop app, else PATH
@@ -115,6 +115,7 @@ wake_agy() {                       # Antigravity: a notice only to an idle conve
   [ "$st" = RUN_STATE_IDLE ] && ANTIGRAVITY_LS_ADDRESS="127.0.0.1:$p" ANTIGRAVITY_CSRF_TOKEN="$t" "$HOME/.gemini/antigravity/bin/agentapi" send-message --title=telex "$2" "$(notice "$1")" >/dev/null 2>&1
 }
 
+stays() { [ "$(here)" = none ] || [ "$(session_of "$1")" = "$(here)" ] || echo "$1 stays linked to its own session, so replies go there, not to you."; }   # after a send under a name this session did not get
 deliver() {                        # store "from to line [sender's machine]" here and wake the recipient here
   local target sid due; target="$(session_of "$2")"; sid="${target#*:}"
   [[ "$target" != ts:* ]] || { echo "$2 is not on this machine; not delivered"; exit 0; }   # never forwards
@@ -122,7 +123,7 @@ deliver() {                        # store "from to line [sender's machine]" her
   if [ -n "$target" ]; then echo "Sent to $2$u."
   else echo "Sent to $2 (new name; it gets this when it first reads)$u. If $2 is on another machine, send to $2@<host>."; fi
   case "$target" in codex:*) wake_codex "$2" "$sid" ;; claude:*) wake_claude "$2" "$sid" ;; agy:*) wake_agy "$2" "$sid" ;; esac
-  exit 0
+  stays "$1"; exit 0
 }
 ts() { TAILSCALE_BE_CLI=1 "$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)" "$@" 2>/dev/null; }
 owner() { ts whois --json "$1" | jq -r 'select((.Node.Tags // []) == []) | .UserProfile.LoginName // empty'; }    # none for a tagged or unknown device
@@ -154,13 +155,13 @@ case "$cmd" in
     set -- "$(lower "$1")" "$(lower "${2%%@*}")" "$3"; valid "$1"; valid "$2"; room
     [ -n "$host" ] || { link="$(session_of "$2")"; [[ "$link" == ts:* ]] && host="${link#ts:}"; }
     msg="$(line "$1" "$2" "$3" "$b" "$rc")" && env true "$msg" 2>/dev/null || die "not sent: the text is too long. Put it in a file and send its path"; [ -n "$host" ] || deliver "$1" "$2" "$msg"
-    locked _stale "$1" "$2" "$rc" "$3" && exit 1; locked _join "$1"   # checked here, before it leaves; link the sender here as a local send would, so the reply can wake it
+    locked _join "$1" && locked _stale "$1" "$2" "$rc" "$3" && exit 1   # checked here, before it leaves; link the sender here as a local send would, so the reply can wake it
     ip="$(ts ip -4 "$host")" && mine "$ip" || { echo "Not sent: $host is not one of your own (untagged) devices on Tailscale, or Tailscale is off here."; exit 1; }; [ "$ip" != "$(ts ip -4)" ] || deliver "$1" "$2" "$msg"   # this machine: a local send
     out="$(perl -MIO::Socket::INET -e '$SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { die "timed out\n" }; $| = 1; alarm 5;
       my $s = eval { IO::Socket::INET->new("$ARGV[0]:$ARGV[1]") }; my $why = $@ || "$!\n"; if (!$s) { print $why; exit 1 }
       alarm 60; eval { print $s "$ARGV[2]\n"; print while <$s> }; exit 0' "$ip" "$PORT" "$msg")" \
       || { echo "Couldn't reach $host; not sent ($out). Is it on, is Tailscale allowing it, and is telex v0.5 or newer installed there?"; exit 1; }
-    echo "${out:-No confirmation from $host; it may have arrived.}"; [[ "$out" == "Sent to "* ]]; exit ;;
+    echo "${out:-No confirmation from $host; it may have arrived.}"; [[ "$out" == "Sent to "* ]] || exit; stays "$1"; exit 0 ;;
   _recv)                              # stdin is a connection from another machine: one message line. Never forwards.
     trap 'perl -e "shutdown STDOUT, 1; alarm 5; 1 while sysread STDIN, \$b, 4096" 2>/dev/null' EXIT    # exiting at once makes the Mac firewall drop our answer
     ip="$(perl -MSocket -e 'my ($p, $a) = sockaddr_in(getpeername(STDIN)); print inet_ntoa($a)' 2>/dev/null)" && mine "$ip" \
@@ -169,9 +170,9 @@ case "$cmd" in
     from="$(printf '%s' "$msg" | jq -r .from)"; to="$(printf '%s' "$msg" | jq -r .to)"; valid "$from"; valid "$to"; room
     deliver "$from" "$to" "$msg" "ts:$ip" ;;
   read)
-    [ $# -eq 1 ] || [[ $# -eq 2 && "$2" =~ ^[1-9][0-9]*$ ]] || usage; set -- "$(lower "$1")" "${2:-}"; valid "$1"; room
-    [ -z "$2" ] || { shown="$(LOG="$DIR/read.jsonl" unread "$1" 2>/dev/null | tail -n "$2")"; [ -n "$shown" ] && jq -r "$SHOW" <<<"$shown" || echo "No read notes kept for $1."; exit; }
-    { rq="$(locked _read "$1" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
+    [ $# -eq 1 ] || [[ $# -eq 2 && "$2" =~ ^([1-9][0-9]*|takeover)$ ]] || usage; set -- "$(lower "$1")" "${2:-}"; valid "$1"; room
+    [[ "$2" != [1-9]* ]] || { shown="$(LOG="$DIR/read.jsonl" unread "$1" 2>/dev/null | tail -n "$2")"; [ -n "$shown" ] && jq -r "$SHOW" <<<"$shown" || echo "No read notes kept for $1."; exit; }
+    { rq="$(locked _read "$1" "$2" 3>&1 >&4)"; } 4>&1     # fd 3: receipts the mail just shown asks for, sent once the lock is free; quiet, since read's output is for the agent
     grep . <<<"$rq" | while IFS= read -r r; do "$0" send --receipt=read "$1" "$(jq -r .from <<<"$r")" "$(jq -r .subject <<<"$r")" </dev/null >/dev/null 2>&1; done ;;
   listen)
     read -r sid ev <<<"$(jq -r '"\(.session_id // "") \(.hook_event_name // "")"' 2>/dev/null)"; f="$DIR/.listen-$sid"; read -r w g n 2>/dev/null < "$f"   # "drive <pgid> <name>": a headless turn holds the lock
@@ -245,11 +246,12 @@ case "$cmd" in
 
   _join) register "$1" "${2:-}" ;;   _append) append "$1" ;;   _stale) stale "$@" ;;
   _send)                              # args: recipient, the line, sender, [its machine]
-    stale "$3" "$1" "$(jq -r '.receipt // empty' <<<"$2")" "$(jq -r .subject <<<"$2")" && exit 1; register "$3" "${4:-}"; pre="$(unread "$1")"
+    register "$3" "${4:-}" && stale "$3" "$1" "$(jq -r '.receipt // empty' <<<"$2")" "$(jq -r .subject <<<"$2")" && exit 1; pre="$(unread "$1")"
     append "$2"; printf '%s\n%s\n' "$pre" "$2" | jq -rsj 'select(length > 1) | (now - (.[0].ts | fromdate? // now)) as $a | " (\(length) unread, oldest \(
       if $a < 3600 then "\($a / 60 | floor) min" elif $a < 172800 then "\($a / 3600 | floor) h" else "\($a / 86400 | floor) days" end))"' ;;
   _read)
-    register "$1"
+    register "$1" "${2:+$(here)}" || { own="$(name_of "$(here)")"     # $2: takeover
+      echo "Not opened: $1 is the mailbox of another session, and you are ${own//$'\n'/, }. Replies to you come to your own mailbox: $CMD read ${own%%$'\n'*}. If your user gave you the name $1, take it over: $CMD read $1 takeover"; exit 0; }
     msgs="$(unread "$1")"; [ -n "$msgs" ] || { echo "No unread mail for $1. To wait for mail, end your turn: it wakes you. To see your last 5 notes again: $CMD read $1 5"; exit 0; }
     n="$(printf '%s\n' "$msgs" | jq -n '[foreach inputs as $m (0; . + ($m.subject + $m.body | length)) | select(. <= 12000)]
       | [length, 1] | max')" || exit 1                  # show the first messages that fit ~12 KB, at least one
@@ -264,9 +266,7 @@ case "$cmd" in
     while :; do
       [ "$0" -nt "$stamp" ] && exec "$0" _listen "$sid"   # telex was upgraded: carry on in the new code, still holding the lock (so keep `_listen <session id>` stable)
       ls=$(( $({ wc -c < "$LOG"; } 2>/dev/null) + 0 ))          # the log's size; 0 when it is missing
-      if [ "$ls" != "$lsize" ]; then                # no names left means other sessions took them
-        cs="$(due "claude:$sid" "$stamp")" || exit 0; lsize="$ls"
-      fi
+      [ "$ls" = "$lsize" ] || cs="$(due "claude:$sid" "$stamp")" || exit 0; lsize="$ls"   # no names left means other sessions took them
       [ -n "$cs" ] || { sleep 1; continue; }
       [ "$(status_of "$sid")" = stopped ] && { ( "${WAIT[@]}" "$DIR/.listen-$sid" true; wake_claude "$cs" "$sid" ) </dev/null >/dev/null 2>&1 & exit 0; }   # stopped: a waker starts its turn once this lock is gone
       newest "$cs" >> "$stamp"; notice "$cs" >&2; exit 2   # any other status rings: Claude holds a ring that lands mid-turn, or at a prompt, until it is free

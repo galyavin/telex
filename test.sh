@@ -159,6 +159,27 @@ sleep 1.5; "$C" send bob zed "for the new owner" x >/dev/null; wait "$old" "$new
 check "takeover: old listener goes quiet, new one rings" "$(cat "$T/old.rc")/$(grep -c 'New telex' "$T/old.out")/$(cat "$T/new.rc")" "0/0/2"
 "$C" read zed >/dev/null
 
+# a session that has a name gets no name linked elsewhere by reading or sending under it; `takeover` moves it
+G() { CLAUDE_CODE_SESSION_ID="$1" "$C" "${@:2}"; }; at() { rows "select(.subject == \"join\" and .from == \"$1\") | .body" | tail -1; }
+G G-V read vera >/dev/null; G G-K read dick >/dev/null; "$C" read plain >/dev/null; "$C" send bob dick private x >/dev/null; "$C" send bob plain private x >/dev/null
+echo '{"ts":"2026-01-01T00:00:00Z","from":"far","to":"telex","subject":"join","body":"ts:127.0.0.9"}' >> "$LOG"
+a="$(cksum < "$LOG")"; out="$(G G-V read dick)"; rc=$?
+check "guard: reading another session's name opens nothing, moves nothing, and says what to do" "$rc/$out/$([ "$a" = "$(cksum < "$LOG")" ] && echo same)" \
+  "0/Not opened: dick is the mailbox of another session, and you are vera. Replies to you come to your own mailbox: ~/.telex/telex read vera. If your user gave you the name dick, take it over: ~/.telex/telex read dick takeover/same"
+check "guard: the same for a name linked to a plain terminal or to another machine" "$(for i in plain far; do G G-V read "$i" | grep -c "^Not opened: $i is"; done | tr '\n' ' ')$([ "$a" = "$(cksum < "$LOG")" ] && echo same)" "1 1 same"
+G G-V read vera2 >/dev/null; check "guard: a session with several names is told them all, and to read the first" "$(G G-V read dick | grep -o 'you are .*mailbox: .*vera[0-9]*\. If')" "you are vera, vera2. Replies to you come to your own mailbox: ~/.telex/telex read vera. If"
+out="$(G G-V send dick bob 'as dick' x)"; b="$(G G-V send plain bob 'as plain' x | tail -1)"      # bob's mail to dick waits: no reason to refuse, since vera can't read it
+check "guard: a send under such a name goes out, the link stays, and the last line says where replies go" "$(head -1 <<<"$out" | cut -c1-11)/$(tail -1 <<<"$out")/$b/$(at dick)/$(at plain)/$(rows 'select(.to == "bob" and (.subject | startswith("as "))) | .from' | tr '\n' ' ')" \
+  "Sent to bob/dick stays linked to its own session, so replies go there, not to you./plain stays linked to its own session, so replies go there, not to you./claude:G-K/none/dick plain "
+check "guard: no such line for a sender's own name, a new name or a plain terminal" "$({ G G-V send vera bob own x; G G-V send vera3 bob new x; "$C" send dick bob term x; } | grep -c 'stays linked')/$(at vera3)/$(at dick)" "0/claude:G-V/claude:G-K"
+G G-V read dick 1 >/dev/null; check "guard: looking back at a name's read notes stays open to all, and moves nothing" "$(G G-V read dick 1)/$(at dick)" "No read notes kept for dick./claude:G-K"
+check "guard: the owner reads as before" "$(G G-K read dick | grep -c '^--- from bob')" "1"; "$C" send bob dick handover x >/dev/null
+check "takeover: links the name to this session and reads its mail; the old session's own names stay" "$(G G-V read Dick takeover | grep -c '^--- from bob .*: handover')/$(at dick)/$(at vera)" "1/claude:G-V/claude:G-V"
+check "takeover: works for a new name, one's own, and one linked elsewhere" "$(for i in fresh dick plain far; do G G-V read "$i" takeover | grep -c "^Not opened"; at "$i"; done | tr '\n' ' ')" "0 claude:G-V 0 claude:G-V 0 claude:G-V 0 claude:G-V "
+"$C" read dick takeover >/dev/null; check "takeover: a plain terminal reads, and never replaces a session" "$?/$(at dick)" "0/claude:G-V"
+G G-N read dick >/dev/null; check "guard: a session with no name yet still gets a linked name" "$(at dick)" "claude:G-N"
+"$C" read dick later >/dev/null 2>&1; check "guard: any other word after the name is refused" "$?" "2"; "$C" read bob >/dev/null
+
 # an upgrade reaches a running listener: it carries on in the new code
 CLAUDE_CODE_SESSION_ID=S-UP "$C" read upa >/dev/null
 ( hookin S-UP | "$TELEX_DIR/telex" listen > "$T/up.out" 2>&1; echo $? > "$T/up.rc" ) & up=$!
@@ -211,6 +232,8 @@ mk p S-C1 S-C0 launch; mk p S-C2 S-C1 clear; printf 'S-C1\nS-C2\n' > "$HOME/stop
 check "after /clear, mail to the old session wakes the new one, which takes the name" "$(woke cl1 S-C1)" "S-C2 claude:S-C2"
 mk p S-H2 S-H1 clear; mk p S-H3 S-H2 compact; echo '{}' > "$HOME/.claude/projects/p/S-H1.jsonl"; printf 'S-H1\nS-H2\nS-H3\n' > "$HOME/stopped"
 check "a chain of clears is followed to its end" "$(woke ch1 S-H1)" "S-H3 claude:S-H3"
+echo '{}' > "$HOME/.claude/projects/p/S-G1.jsonl"; mk p S-G2 S-G1 clear; printf 'S-G1\nS-G2\n' > "$HOME/stopped"; CLAUDE_CODE_SESSION_ID=S-G2 "$C" read gown >/dev/null
+check "guard: the move after /clear still reaches a new session that already has a name" "$(woke gcl S-G1)" "S-G2 claude:S-G2"
 mk p S-SF S-SF compact; echo S-SF > "$HOME/stopped"
 check "a compaction record pointing at itself is not a successor" "$(woke sf1 S-SF)" "S-SF claude:S-SF"
 echo '{}' > "$HOME/.claude/projects/p/S-R1.jsonl"; mk p S-R2 S-R1 resume; mk p2 S-O2 S-R1 clear; printf 'S-R1\nS-R2\nS-O2\n' > "$HOME/stopped"
@@ -491,6 +514,9 @@ check "a read receipt crosses back to the sender's machine" "$(rows 'select(.to 
 second line" >/dev/null
 sent="$?"; check "tricky bodies cross intact" "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "quoting") | .body')" "it's \"q\" \$HOME \`id\` ; & * ünï
 second line"
+CLAUDE_CODE_SESSION_ID=S-ANN "$A" read ann >/dev/null; CLAUDE_CODE_SESSION_ID=S-RG "$A" read rgo >/dev/null; out="$(CLAUDE_CODE_SESSION_ID=S-RG "$A" send ann ben@m2host 'as ann' x)"
+check "guard: a send to another machine under another session's name goes out, the link stays, and the last line says so" "$(head -1 <<<"$out" | cut -c1-11)/$(tail -1 <<<"$out")/$(grep -c '"subject":"as ann"' "$M2/.telex/telex.jsonl")/$(route "$M1/.telex" ann)" \
+  "Sent to ben/ann stays linked to its own session, so replies go there, not to you./1/claude:S-ANN"
 "$A" send ann ben@m2host < <(printf 'by block\n\n'; cat "$T/text") >/dev/null
 check "a block crosses intact" "$?/$([ "$(LOG="$M2/.telex/telex.jsonl" rows 'select(.subject == "by block") | .body')" = "$(cat "$T/text")" ] && echo same)" "0/same"
 echo '{"from":"olga","to":"telex","subject":"join","body":"ssh:someone@127.0.0.1"}' >> "$LOG"; o="$("$A" send ann olga v4 x)"
